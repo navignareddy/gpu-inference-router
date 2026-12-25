@@ -2,7 +2,27 @@
 
 One front door for several AI models. It decides which request runs next, on which GPU, and with how much memory, and it shows every decision live.
 
-> **Status: working, not benchmarked yet.** The router runs two real open-source models, Qwen2.5-0.5B for chat and ResNet-50 for photos, with one process per GPU. Batching, paged memory, deadline scheduling and crash recovery all work. GPU benchmarks come next.
+> **Status: working and measured on two free T4 GPUs.** It serves two real open-source models, Qwen2.5-0.5B for chat and ResNet-50 for photos. Batching, paged memory, deadline scheduling and crash recovery all work. A final round of benchmarks is under way.
+
+## GPU results so far
+
+The same 421 requests, chats and photos in bursts over 40 seconds, sent to five versions of the server on two T4 GPUs. Medians of three runs:
+
+| | Tokens per second | Wait for the first result, p50 | On time |
+|---|---|---|---|
+| One at a time | 62 | 62.9 s | 1% |
+| + batching | 365 | 11.2 s | 25% |
+| + continuous batching | 702 | 1.2 s | 61% |
+| + paged memory | 696 | 1.2 s | 59% |
+| + deadline scheduling | 636 | 0.26 s | 75% |
+
+- **Two GPUs against one:** 1.8 times the tokens per second.
+- **Photos on one GPU:** 104 a second one at a time. Batched, it kept up with all 205 a second it was sent.
+- **Paged memory shows no gain here,** because at most 16 chats ran at once and they never filled the memory. The next round allows 64.
+- **Deadline scheduling costs 9% of the speed,** and its slowest requests waited longer (p99 12 s against 4.2 s). This was more traffic than two GPUs can handle.
+- **Same answers?** 46 of 50 matched the plain model exactly. In the other four, the model's top two choices were tied or one rounding step apart.
+
+Measured on Kaggle at commit `e9956b3`, in 16-bit precision, with 96 MB of chat memory per GPU.
 
 ![Mission control: requests flow from three apps through a queue to two GPUs, with every memory block labeled](docs/mission-control.png)
 
@@ -49,7 +69,7 @@ You need a free [Kaggle](https://www.kaggle.com) account with a verified phone n
 
 1. [Open the notebook in Kaggle](https://www.kaggle.com/kernels/welcome?src=https://github.com/navignareddy/gpu-inference-router/blob/main/notebooks/kaggle_gpu.ipynb).
 2. In the settings on the right, set **Accelerator** to **GPU T4 x2** and turn **Internet** on.
-3. Choose **Save Version**, then **Save & Run All**. It runs in the background for most of an hour, so you can close the page.
+3. Choose **Save Version**, then **Save & Run All**. It runs in the background for about an hour and a half, so you can close the page.
 4. When it finishes, download `results.zip` from that version's Output.
 5. Stop any open session so it doesn't use up your weekly GPU hours.
 
@@ -103,7 +123,7 @@ python -m router.compare --bursty
 
 Results are read from each run's event log. Add `--engine real` for the real models, or `--mix photos --rate 150` for photos only.
 
-One run on the **fake engine**, two GPUs, 174 requests over 20 seconds:
+The same comparison on the **fake engine**, two GPUs, 174 requests over 20 seconds:
 
 | | Tokens per second | Wait for the first result, p50 | On time |
 |---|---|---|---|
@@ -158,7 +178,7 @@ Things to try:
 
 ## What comes next
 
-Benchmarks on two free Kaggle T4 GPUs, a comparison with vLLM, and a recorded GPU run to replay.
+A final benchmark round at several loads, with a flooding app, a killed GPU and a comparison with vLLM. Then a recorded GPU run to replay in the browser.
 
 ## Contents
 

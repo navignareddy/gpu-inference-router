@@ -28,6 +28,12 @@ def summarize(events):
         if e["id"] in last:
             gaps.append(e["t"] - last[e["id"]])
         last[e["id"]] = e["t"]
+    ended = {e["id"] for e in of("finish", "cancel")}
+    down = of("worker_down")
+    moved = {e["id"] for e in of("recover")}
+    resumed = [e["t"] for e in of("token", "first_token", "finish") if e["id"] in moved and e["t"] > down[0]["t"]] if down else []
+    calm = [e for e in arrivals + of("reject") if e["app"] != "flood"]
+    met = {e["id"] for e in finishes if e["on_time"]}
     rate = lambda n: n / seconds if seconds else 0
     return {
         "engine": events[0]["engine"],
@@ -44,8 +50,29 @@ def summarize(events):
         "urgent_p99_ms": percentile([e["first_ms"] for e in finishes if e["id"] in urgent], 99),
         "gap_p99_ms": percentile(gaps, 99),
         # A refused, cancelled or failed request counts as missed.
-        "on_time": sum(e["on_time"] for e in finishes) / offered if offered else None,
+        "on_time": len(met) / offered if offered else None,
+        "calm_on_time": sum(e["id"] in met for e in calm) / len(calm) if 0 < len(calm) < offered else None,
+        "most_chats": most_chats(events),
+        "lost": sum(e["id"] not in ended for e in arrivals),
+        "moved": len(moved) if down else None,
+        "resume_ms": min(resumed) - down[0]["t"] if resumed else None,
     }
+
+
+def most_chats(events):
+    """The most chats that ran together on one GPU."""
+    chats = {e["id"] for e in events if e["type"] == "arrive" and e["kind"] == "chat"}
+    where, count, most = {}, {}, 0
+    for e in events:
+        if e.get("id") not in chats:
+            continue
+        if e["type"] == "dispatch":
+            where[e["id"]] = g = e["gpu"]
+            count[g] = count.get(g, 0) + 1
+            most = max(most, count[g])
+        elif e["type"] in ("finish", "cancel", "error", "preempt", "recover") and e["id"] in where:
+            count[where.pop(e["id"])] -= 1
+    return most
 
 
 ROWS = [
@@ -59,7 +86,12 @@ ROWS = [
     ("Wait for first result, p99 ms", "wait_p99_ms", "{:.0f}"),
     ("Same, interactive only, p99 ms", "urgent_p99_ms", "{:.0f}"),
     ("Time between tokens, p99 ms", "gap_p99_ms", "{:.0f}"),
+    ("Most chats at once on one GPU", "most_chats", "{:.0f}"),
     ("On time, share of all sent", "on_time", "{:.0%}"),
+    ("On time, apps that didn't flood", "calm_on_time", "{:.0%}"),
+    ("Moved off the killed GPU", "moved", "{:.0f}"),
+    ("Killed GPU's work resumed, ms", "resume_ms", "{:.0f}"),
+    ("Accepted but never finished", "lost", "{:.0f}"),
 ]
 
 
@@ -69,6 +101,8 @@ def table(runs):
     width = 12 if len(runs) == len(modes) else 20
     lines = [f"{'':32}" + "".join(f"{m:>{width}}" for m in modes)]
     for title, key, fmt in ROWS:
+        if all(s[key] is None for s in runs):
+            continue
         cells = (cell([s[key] for s in runs if s["mode"] == m], fmt) for m in modes)
         lines.append(f"{title:32}" + "".join(f"{c:>{width}}" for c in cells))
     if any(s["engine"] == "fake" for s in runs):
