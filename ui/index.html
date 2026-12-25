@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pyre Router mission control</title>
+<meta name="claude:search" content="Interactive mission control for a GPU inference router, running on a simulator in the browser. Requests fly from three apps into a deadline-sorted queue and onto two GPUs whose memory blocks fill and empty. A person changes the load, shuts down a GPU, sends their own prompt, and races batching against one-at-a-time serving. Midnight indigo background with rose, violet and cyan request classes, with graphite and light paper palettes to switch to. LLM serving dashboard, scheduler visualizer.">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;800&family=Red+Hat+Text:wght@400;500;700&family=Red+Hat+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ont:#0d0f12;--display:"Red Hat Display",system-ui,sans-serif;--mono:"Red Hat Mono",ui-monospace,monospace}
+:root,[data-pal=aurora]{color-scheme:dark;--fast:#f2647f;--std:#8f7cf0;--bulk:#1fa3b8;--bg:#0e1120;--panel:#161a2e;--up:#232945;--line:#3a4268;--ink:#f3f4ff;--soft:#a8afd0;--accent:#f3f4ff;--on:#12152a;--race:#1f2650;--well:#12163a;--win:#f2647f;--plot:#a99bff;--say:#232945;--sayink:#f3f4ff}
+[data-pal=graphite]{--win:var(--accent);--plot:var(--accent);--say:var(--up);--sayink:var(--ink);color-scheme:dark;--fast:#e76624;--std:#338ced;--bulk:#00a888;--bg:#0e0f12;--panel:#191b20;--up:#272a31;--line:#414651;--ink:#f3f5f8;--soft:#a9afbb;--accent:#f2e75c;--on:#17180a;--race:#23304a;--well:#111827}
+[data-pal=paper]{--win:var(--fast);--plot:var(--std);--say:var(--up);--sayink:var(--ink);color-scheme:light;--fast:#f47230;--std:#257de0;--bulk:#00b894;--bg:#f1f3f6;--panel:#ffffff;--up:#e6e9ef;--line:#c3c9d4;--ink:#14161a;--soft:#565d6b;--accent:#14161a;--on:#ffffff;--race:#d5e3fa;--well:#aec6ea}
+#pal{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}#pal button{display:flex;align-items:center;gap:8px;padding:6px 12px;font-size:14px;font-weight:500}#pal button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);font-weight:700}#pal i{display:flex;border-radius:5px;overflow:hidden;border:1px solid var(--line);background:none}#pal i u{width:11px;height:18px}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,p{margin:0}h1,h2{font-family:var(--display);line-height:1.05;font-weight:800}
+h1{font-size:clamp(30px,4vw,44px)}h2{font-size:clamp(25px,3vw,34px);text-wrap:balance}h3{font-size:16px}
+.band{padding:clamp(28px,4vw,56px) max(16px,calc((100vw - 1240px)/2))}
+.soft{color:var(--soft)}small,.sm{font-size:14px}
+button,select,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:10px;background:var(--up);font-weight:700;cursor:pointer}
+button:hover{border-color:var(--soft)}button:disabled{opacity:.5;cursor:default}
+button.main{background:var(--accent);color:var(--on);border-color:var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;min-height:44px}
+/* top */
+#top{padding-block:22px 18px;display:flex;flex-wrap:wrap;gap:14px 36px;align-items:end;justify-content:space-between}
+#top h1+p{margin-top:10px}#status{font-weight:700;margin-right:6px}
+#status svg{width:18px;height:18px;vertical-align:-3px;margin-right:7px}
+#kpi{display:flex;flex-wrap:wrap;gap:10px 34px;margin:0}#kpi div{display:grid}#kpi dt{font-size:14px;color:var(--soft)}#kpi dd{margin:0;font:800 28px/1.1 var(--display);min-width:3.4ch}#kpi dd small{font:500 14px "Red Hat Text",sans-serif;color:var(--soft)}
+/* stage */
+#stage{position:relative;background:var(--panel);padding-block:24px;display:grid;grid-template-columns:132px minmax(210px,.8fr) minmax(0,2fr);gap:20px clamp(28px,5vw,84px)}
+#fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+#apps{display:grid;align-content:space-around;gap:16px}
+.app{background:var(--up);border-radius:14px;padding:12px 14px;display:grid;gap:2px}
+.app b{font-size:15px}.app span{font-size:13px;color:var(--soft)}.app .ot{font-size:14px;margin-top:4px;color:var(--accent)}
+#queue{display:flex;flex-direction:column;gap:10px;background:var(--bg);border-radius:18px;padding:16px;align-self:stretch}
+#queue header,.gpu header{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+#qlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(50px,1fr));gap:6px;align-content:start;min-height:234px;max-height:234px;overflow:hidden}
+.req{position:relative;height:34px;border-radius:8px;font:700 14px/29px var(--mono);text-align:center;background:var(--c);color:var(--ont);overflow:hidden}
+.req i{position:absolute;left:0;bottom:0;height:5px;background:var(--ont);width:var(--w)}
+.req.late{outline:2px dashed var(--ink);outline-offset:-2px}.req.img{border-radius:17px}
+.fast{--c:var(--fast)}.std{--c:var(--std)}.bulk{--c:var(--bulk)}
+#gpus{display:grid;gap:16px}
+.gpu{background:var(--bg);border-radius:18px;padding:16px;display:grid;gap:10px;position:relative}
+.gpu header b{font:800 20px var(--display)}
+.gpu button{padding:6px 14px}
+.mem{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:3px}
+.mem span{height:21px;border-radius:4px;background:var(--panel);font:700 11px/21px var(--mono);text-align:center;color:var(--ont);overflow:hidden;cursor:default}
+.mem span.on{background:var(--c)}.mem.pick span.on:not(.hit){opacity:.28}.mem span.you{background:var(--accent);color:var(--on)}.req.me{--c:var(--accent);--ont:var(--on)}
+.gpu.off .mem{opacity:.35;filter:grayscale(1)}
+.over{position:absolute;inset:auto 16px 50%;text-align:center;font:800 20px var(--display);translate:0 100%}
+.foot{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;color:var(--soft)}.foot b{color:var(--ink)}
+#key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px}#key span{display:flex;gap:7px;align-items:center}#key i{width:14px;height:14px;border-radius:4px;background:var(--c)}
+#say{background:var(--say);color:var(--sayink);padding-block:12px;min-height:50px;font-weight:500}
+#ctl{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:end;padding-block:20px}
+#ctl label{display:grid;gap:4px;font-size:14px;color:var(--soft)}#ctl select{width:auto}
+input[type=range]{accent-color:var(--accent);width:min(240px,70vw);height:44px;margin:0}
+#ctl .chk{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);font-size:15px}.chk input{width:22px;height:22px;accent-color:var(--accent);margin:0}
+.none{grid-column:1/-1;font:600 20px/1.25 var(--display);color:var(--soft)}
+#why{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:14px;flex:1;align-content:start}#why li{display:grid;grid-template-columns:46px minmax(0,1fr);gap:10px;align-items:center;min-height:42px}#why .req{height:26px;line-height:26px}
+/* below */
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,56px)}
+.col{display:grid;gap:16px;align-content:start}
+#ask{display:grid;gap:12px}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:end}.row label{display:grid;gap:4px;font-size:14px;color:var(--soft)}
+.row button{font-weight:500;font-size:15px}.row button.main{font-weight:700}
+#out{background:var(--panel);border-radius:18px;padding:18px;display:grid;gap:14px;align-content:start;min-height:260px;align-self:start}
+#ans{min-height:96px;max-width:62ch}
+.trace{display:grid;gap:7px;font-size:14px}.trace div{display:grid;grid-template-columns:150px minmax(0,1fr) 68px;gap:10px;align-items:center}
+.trace u{display:block;height:14px;position:relative;background:var(--bg);border-radius:4px;text-decoration:none}.trace u i{position:absolute;inset-block:0;border-radius:4px;background:var(--accent);min-width:3px}
+.trace em{font-style:normal;text-align:end;font-variant-numeric:tabular-nums}
+.pic{display:flex;gap:10px;flex-wrap:wrap}.pic button{padding:8px;display:grid;justify-items:center;font-size:14px;gap:4px;font-weight:500}.pic svg{width:76px;height:58px}
+.charts{background:var(--panel)}
+svg.ch{width:100%;height:210px;display:block;overflow:visible}svg text{fill:var(--soft);font:13px "Red Hat Text",sans-serif}
+.wrap{position:relative}.tip{position:absolute;top:0;pointer-events:none;background:var(--accent);color:var(--on);padding:4px 10px;border-radius:8px;font-size:14px;font-weight:700;white-space:nowrap;display:none}
+#race{background:var(--race)}
+.lane{display:grid;gap:8px}.lane header{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.lane header b{font:800 clamp(24px,3vw,34px) var(--display)}
+.cells{display:grid;grid-template-columns:repeat(40,minmax(0,1fr));gap:3px}.cells i{height:44px;border-radius:4px;background:var(--well);position:relative;overflow:hidden}.cells i::after{content:"";position:absolute;inset:auto 0 0;height:var(--h,0%);background:var(--soft)}#r1 i::after{background:var(--win)}
+.bars{display:grid;gap:12px}.bars div{display:grid;grid-template-columns:190px minmax(0,1fr) 64px;gap:12px;align-items:center;font-size:15px}
+.bars u{display:block;height:22px}.bars u i{display:block;height:100%;background:var(--soft);border-radius:0 4px 4px 0}.bars div:last-child i{background:var(--win)}.bars b{text-align:end;font-variant-numeric:tabular-nums}
+details{border-top:1px solid var(--line);padding-top:16px;max-width:80ch}summary{cursor:pointer;font-weight:700;min-height:32px}details li{margin:4px 0}
+@media(max-width:1000px){#stage{grid-template-columns:minmax(0,1fr);gap:34px}#apps{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}#qlist{min-height:74px;max-height:74px}#why li:nth-child(n+3){display:none}}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}.cells{grid-template-columns:repeat(20,minmax(0,1fr))}.cells i{height:30px}.bars div{grid-template-columns:minmax(0,1fr) 60px}.bars span{grid-column:1/-1;margin-bottom:-10px}.app{padding:10px}.mem{gap:2px}.mem span{font-size:9px}.trace div{grid-template-columns:104px minmax(0,1fr) 62px}.gpu,#queue{padding:12px}}
+</style></head><body>
+<header id="top" class="band"><div><h1>Pyre Router</h1><p class="sm"><span id="status"></span> <span class="soft">Everything here is simulated. Nothing has been measured on a real GPU.</span></p><div id="pal" role="group" aria-label="Color palette"></div></div><dl id="kpi"></dl></header>
+<main>
+<section id="stage" class="band" aria-label="Live flow of requests from apps, through the queue, to two GPUs">
+<div id="apps"></div>
+<div id="queue"><header><h3>Queue</h3><span class="sm soft" id="qn"></span></header><div id="qlist"></div><p class="sm soft">The dark bar is time left. A dashed box is late.</p><h3>Why each GPU was picked</h3><ul id="why"></ul></div>
+<div id="gpus"></div><canvas id="fx" aria-hidden="true"></canvas>
+</section>
+<p id="say" class="band"></p>
+<section id="ctl" class="band" aria-label="Controls">
+<label for="users"><span>Users: <b id="un"></b></span><input type="range" id="users" min="1" max="100" value="90"></label>
+<label for="sched">Queue order<select id="sched"><option value="deadline">Deadline and fairness</option><option value="fifo">First come, first served</option></select></label>
+<label for="speed">Speed<select id="speed"><option value="0.1">Slow motion</option><option value="0.5" selected>Half speed</option><option value="1">Real time</option></select></label>
+<label class="chk" for="burst"><input type="checkbox" id="burst" checked>Bursty traffic</label>
+<label class="chk" for="noisy"><input type="checkbox" id="noisy">One app floods the router</label>
+<button id="pause">Pause</button>
+<div id="key"><span class="fast"><i></i>Interactive, 0.5 s</span><span class="std"><i></i>Standard, 2 s</span><span class="bulk"><i></i>Batch, 15 s</span></div>
+</section>
+<section class="band two">
+<div class="col"><h2>Send your own request</h2><p class="soft">It joins the live queue above as blocks marked U, so you can follow it. Answers are scripted; the timings come from the simulation.</p>
+<form id="ask"><label for="prompt" class="sm soft">Your question</label><textarea id="prompt" rows="2">What happens when GPU memory runs out?</textarea>
+<div class="row" id="presets"></div>
+<div class="row"><label for="lane">Priority<select id="lane"><option value="fast">Interactive</option><option value="std">Standard</option><option value="bulk">Batch</option></select></label><button class="main" id="send">Send</button><button type="button" id="stop" disabled>Disconnect</button></div></form>
+<h3>Or classify a product photo</h3><div class="pic" id="pics"></div></div>
+<div id="out" aria-live="off"><h3 id="outh">Your request</h3><p id="ans" class="soft">Send a question to see its answer stream in, with a timeline of where the time went.</p><div class="trace" id="trace"></div><p class="sm soft" id="meta"></p></div>
+</section>
+<section class="band charts"><div class="two">
+<div class="col"><h2>Tokens per second</h2><div class="wrap"><svg class="ch" id="c1" role="img" aria-label="Tokens per second over the last minute"></svg><div class="tip"></div></div></div>
+<div class="col"><h2>Wait for the first token</h2><div class="wrap"><svg class="ch" id="c2" role="img" aria-label="95th percentile interactive wait over the last minute"></svg><div class="tip"></div></div></div>
+</div><p class="sm soft">Last 60 simulated seconds. The wait is the 95th percentile for interactive requests. Shaded time means a GPU was down.</p></section>
+<section class="band col" id="race"><div class="row" style="justify-content:space-between"><h2>Same 40 questions, two servers</h2><button class="main" id="go">Run the race</button></div>
+<div class="lane"><header><span>One at a time on each GPU</span><b id="r0t"></b></header><div class="cells" id="r0"></div></div>
+<div class="lane"><header><span>Pyre Router</span><b id="r1t"></b></header><div class="cells" id="r1"></div></div>
+<p class="sm">Each box is one answer filling up. The race plays at four times speed; the clocks show simulated seconds.</p></section>
+<section class="band col"><h2>What each feature adds</h2><p class="soft">The same 40 seconds of bursty traffic, replayed through five versions of the server. This is the chart the real benchmark will fill in.</p>
+<div class="two" id="ladder"></div>
+<details><summary>What the simulation assumes</summary><ul id="assume"></ul></details></section>
+</main>
+<script>
+// Pyre Router simulator: the same queue, scheduler and block allocator rules as the plan.
+// Costs are assumptions, not measurements.
+const COST = { step: 17, perSeq: 0.35, perPromptToken: 0.1, imgBase: 8, imgEach: 2.2 };
+const BLOCK = 16, BLOCKS = 128, MAX_BATCH = 16, MAX_OUT = 256, QUEUE_CAP = 60;
+const LANES = {
+  fast: { name: 'Interactive', ms: 500, rank: 0 },
+  std: { name: 'Standard', ms: 2000, rank: 1 },
+  bulk: { name: 'Batch', ms: 15000, rank: 2 },
+};
+const TENANTS = { shop: 'Shop app', support: 'Support bot', catalog: 'Catalog job' };
+const FAIR_GAP = 1500; // weighted tokens a tenant may run ahead before it waits
+
+function rng(seed) {
+  return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const between = (R, a, b) => Math.round(a + R() * (b - a));
+
+function randomRequest(R, noisy) {
+  if (noisy) return { tenant: 'catalog', lane: 'fast', kind: 'chat', prompt: between(R, 60, 160), out: between(R, 80, 200) };
+  const x = R();
+  if (x < 0.5) return R() < 0.35 ? { tenant: 'shop', lane: 'fast', kind: 'image', prompt: 0, out: 1 }
+    : { tenant: 'shop', lane: 'fast', kind: 'chat', prompt: between(R, 20, 90), out: between(R, 30, 120) };
+  if (x < 0.8) return { tenant: 'support', lane: 'std', kind: 'chat', prompt: between(R, 60, 180), out: between(R, 60, 200) };
+  return R() < 0.4 ? { tenant: 'catalog', lane: 'bulk', kind: 'image', prompt: 0, out: 1 }
+    : { tenant: 'catalog', lane: 'bulk', kind: 'chat', prompt: between(R, 100, 240), out: between(R, 120, 256) };
+}
+
+class Sim {
+  // mode: naive | static | cont | paged.  sched: fifo | deadline
+  constructor({ mode = 'paged', sched = 'deadline', cap = QUEUE_CAP, on = () => {} } = {}) {
+    Object.assign(this, { mode, sched, cap, on, t: 0, q: [], n: 0, tokens: 0, finished: 0, rejected: 0, preempted: 0, recovered: 0, cancelled: 0 });
+    this.served = { shop: 0, support: 0, catalog: 0 };
+    this.g = [0, 1].map(id => ({ id, state: 'up', run: [], imgs: [], cur: null, end: 0, mem: Array(BLOCKS).fill(null), sealed: false, lastImg: false }));
+  }
+  active() { return [...this.q, ...this.g.flatMap(g => [...g.run, ...g.imgs, ...(g.cur?.imgs || [])])].filter(r => r.state !== 'cancelled'); }
+  add(spec) {
+    const i = this.n++;
+    const r = { ...spec, id: i, tag: String.fromCharCode(65 + i % 26) + Math.floor(i / 26) % 10, arr: this.t, due: this.t + LANES[spec.lane].ms,
+      gen: 0, pl: spec.prompt, blocks: 0, preempts: 0, first: null, end: null, gpu: null, state: 'queued', log: [] };
+    // No app may hold more than half the queue, so a flood can't lock the others out.
+    const mineFull = this.sched === 'deadline' && this.q.filter(a => a.tenant === r.tenant).length >= this.cap / 2;
+    if (mineFull || this.q.length >= this.cap) { r.state = 'rejected'; this.rejected++; this.on('reject', r); return r; }
+    // An idle tenant can't bank credit: lift it to the least-served busy tenant.
+    const act = this.active();
+    if (!act.some(a => a.tenant === r.tenant) && act.length)
+      this.served[r.tenant] = Math.max(this.served[r.tenant], Math.min(...act.map(a => this.served[a.tenant])));
+    this.note(r, 'queued'); this.q.push(r); this.on('arrive', r);
+    return r;
+  }
+  note(r, what, gpu) { r.log.push({ what, t: this.t, gpu }); }
+  // Already late? Step back 10 s so requests that can still make it go first, without waiting forever.
+  key(r) { return r.due + (r.due < this.t ? 10000 : 0); }
+  head(kind) {
+    let c = this.q.filter(r => r.kind === kind);
+    if (!c.length) return null;
+    if (this.sched === 'fifo') return c.reduce((a, b) => (b.arr < a.arr ? b : a));
+    const low = Math.min(...this.q.map(r => this.served[r.tenant]));
+    const fair = c.filter(r => this.served[r.tenant] - low <= FAIR_GAP);
+    if (fair.length) c = fair;
+    return c.reduce((a, b) => (this.key(b) < this.key(a) ? b : a));
+  }
+  need(r) { return this.mode === 'paged' ? Math.ceil((r.prompt + r.gen + 1) / BLOCK) : Math.ceil((r.prompt + MAX_OUT) / BLOCK); }
+  free(g) { let n = 0; for (const m of g.mem) if (!m) n++; return n; }
+  alloc(g, r, n) { for (let i = 0; i < BLOCKS && n > 0; i++) if (!g.mem[i]) { g.mem[i] = r; r.blocks++; n--; } }
+  release(g, r) { for (let i = 0; i < BLOCKS; i++) if (g.mem[i] === r) g.mem[i] = null; r.blocks = 0; }
+  room(g, r) {
+    if (g.state !== 'up') return false;
+    if (this.mode === 'naive') return !g.run.length && !g.imgs.length && !g.cur;
+    if (this.mode === 'static' && g.sealed) return false;
+    const spare = this.mode === 'paged' && g.run.length ? 4 : 0; // small reserve so running answers can grow
+    return g.run.length < MAX_BATCH && this.free(g) >= this.need(r) + spare;
+  }
+  load(g) { return g.run.length / MAX_BATCH + (BLOCKS - this.free(g)) / BLOCKS + g.imgs.length / 16; }
+  place(g, r) {
+    this.q.splice(this.q.indexOf(r), 1);
+    r.gpu = g.id; r.at = this.t; r.joined = g.run.length + 1;
+    if (r.kind === 'image') { r.state = 'batching'; g.imgs.push(r); }
+    else { r.state = 'prefill'; r.pl = r.prompt + r.gen; this.alloc(g, r, this.need(r)); g.run.push(r); }
+    this.note(r, 'gpu', g.id); this.on('dispatch', r, g);
+  }
+  victim(list) {
+    const c = list.filter(r => r.preempts < 2);
+    return (c.length ? c : list).reduce((a, b) => !a || LANES[b.lane].rank > LANES[a.lane].rank || (b.lane === a.lane && b.at > a.at) ? b : a, null);
+  }
+  evict(g, r, why) {
+    g.run.splice(g.run.indexOf(r), 1); this.release(g, r);
+    r.state = 'queued'; r.gpu = null; r.due = this.t + LANES[r.lane].ms;
+    if (why === 'preempt') { r.preempts++; this.preempted++; }
+    this.note(r, why); this.q.push(r); this.on(why, r, g);
+  }
+  dispatch() {
+    for (const kind of ['image', 'chat']) for (let k = 0; k < 12; k++) {
+      const r = this.head(kind); if (!r) break;
+      const ok = this.g.filter(g => kind === 'image' && this.mode !== 'naive' ? g.state === 'up' && g.imgs.length < 16 : this.room(g, r));
+      if (ok.length) { this.place(ok.reduce((a, b) => (this.load(b) < this.load(a) ? b : a)), r); continue; }
+      if (kind === 'image' || this.mode !== 'paged' || this.sched !== 'deadline' || r.due - this.t > 350) break;
+      let hit = null; // an urgent request may push out a strictly less urgent one
+      for (const g of this.g) if (g.state === 'up') {
+        const v = this.victim(g.run.filter(x => LANES[x.lane].rank > LANES[r.lane].rank && x.preempts < 2));
+        if (v && this.free(g) + v.blocks >= this.need(r) + 4 && (!hit || v.at > hit.v.at)) hit = { g, v };
+      }
+      if (!hit) break;
+      this.evict(hit.g, hit.v, 'preempt');
+    }
+  }
+  begin(g) {
+    const oldest = g.imgs[0];
+    if (oldest && !(g.lastImg && g.run.length) && (this.mode === 'naive' || g.imgs.length >= 8 || this.t - oldest.at >= 15)) {
+      const imgs = g.imgs.splice(0, this.mode === 'naive' ? 1 : 8);
+      g.cur = { imgs }; g.end = this.t + COST.imgBase + COST.imgEach * imgs.length; g.lastImg = true; return;
+    }
+    if (!g.run.length) { g.lastImg = false; return; }
+    g.lastImg = false; g.sealed = true;
+    let budget = 256; const pre = [], dec = [];
+    for (const r of g.run) {
+      if (r.pl > 0) { const c = Math.min(budget, r.pl); if (c) { pre.push([r, c]); budget -= c; } }
+      else if (r.end === null) dec.push(r);
+    }
+    g.cur = { pre, dec };
+    const seqs = this.mode === 'static' ? g.run.length : pre.length + dec.length;
+    g.end = this.t + COST.step + COST.perSeq * seqs + COST.perPromptToken * (256 - budget);
+  }
+  finish(g, r) {
+    r.end = this.t; r.state = 'done'; this.finished++; this.note(r, 'done');
+    if (r.kind === 'chat' && this.mode !== 'static') { this.release(g, r); g.run.splice(g.run.indexOf(r), 1); }
+    this.on('done', r, g);
+  }
+  token(g, r) {
+    if (this.mode === 'paged' && r.prompt + r.gen + 1 > r.blocks * BLOCK) {
+      while (!this.free(g)) { const v = this.victim(g.run); this.evict(g, v, 'preempt'); if (v === r) return; }
+      this.alloc(g, r, 1);
+    }
+    r.gen++; this.tokens++; this.served[r.tenant] += 2;
+    if (r.first === null) { r.first = this.t; r.ok = r.first <= r.arr + LANES[r.lane].ms; this.note(r, 'first'); this.on('first', r, g); }
+    r.state = 'running';
+    if (r.gen >= r.out) this.finish(g, r);
+  }
+  complete(g) {
+    const c = g.cur; g.cur = null;
+    if (c.imgs) for (const r of c.imgs) {
+      if (r.state === 'cancelled') continue;
+      r.batch = c.imgs.length; r.first = this.t; r.ok = this.t <= r.arr + LANES[r.lane].ms; r.gen = 1; this.served[r.tenant] += 20;
+      this.on('first', r, g); this.finish(g, r);
+    } else {
+      const here = r => g.run.includes(r);
+      for (const r of c.dec) if (here(r)) this.token(g, r);
+      for (const [r, n] of c.pre) if (here(r)) { r.pl -= n; this.served[r.tenant] += n; if (r.pl <= 0) this.token(g, r); }
+      if (this.mode === 'static' && g.run.every(r => r.end !== null)) { g.run.forEach(r => this.release(g, r)); g.run = []; }
+      if (!g.run.length) g.sealed = false;
+    }
+  }
+  cancel(r) {
+    if (r.end !== null || r.state === 'cancelled') return;
+    const i = this.q.indexOf(r); if (i >= 0) this.q.splice(i, 1);
+    for (const g of this.g) { const j = g.run.indexOf(r); if (j >= 0) { g.run.splice(j, 1); this.release(g, r); } const k = g.imgs.indexOf(r); if (k >= 0) g.imgs.splice(k, 1); }
+    r.state = 'cancelled'; this.cancelled++; this.note(r, 'cancelled'); this.on('cancel', r);
+  }
+  kill(id) { const g = this.g[id]; if (g.state !== 'up') return; g.state = 'dead'; g.detect = this.t + 500; this.on('kill', null, g); }
+  revive(id) { const g = this.g[id]; if (g.state !== 'down') return; g.state = 'loading'; g.ready = this.t + 2000; this.on('loading', null, g); }
+  tick(dt = 1) {
+    this.t += dt;
+    for (const g of this.g) {
+      if (g.state === 'dead' && this.t >= g.detect) {
+        const imgs = [...(g.cur?.imgs || []), ...g.imgs].filter(r => r.state !== 'cancelled'); g.cur = null; g.imgs = []; g.sealed = false;
+        const n = g.run.length + imgs.length; g.state = 'down';
+        for (const r of [...g.run]) this.evict(g, r, 'recover');
+        for (const r of imgs) { r.state = 'queued'; r.gpu = null; this.note(r, 'recover'); this.q.push(r); this.on('recover', r, g); }
+        this.recovered += n; this.on('recovered', { n }, g);
+      }
+      if (g.state === 'loading' && this.t >= g.ready) { g.state = 'up'; this.on('up', null, g); }
+      if (g.state === 'up' && g.cur && this.t >= g.end) this.complete(g);
+    }
+    if (this.q.length) this.dispatch();
+    for (const g of this.g) if (g.state === 'up' && !g.cur) this.begin(g);
+  }
+}
+
+// Arrivals: bursts are three times the average for 2 s out of every 8 s.
+function rate(perSec, bursty, t) { return bursty ? perSec * (t % 8000 < 2000 ? 3 : 1 / 3) : perSec; }
+function makeTrace(seed, perSec, ms, bursty) {
+  const R = rng(seed), out = [];
+  for (let t = 0; t < ms; t++) if (R() < rate(perSec, bursty, t) / 1000) out.push({ t, spec: randomRequest(R) });
+  return out;
+}
+const LADDER = [
+  { name: 'One at a time', mode: 'naive', sched: 'fifo' },
+  { name: 'Add batching', mode: 'static', sched: 'fifo' },
+  { name: 'Add continuous batching', mode: 'cont', sched: 'fifo' },
+  { name: 'Add paged cache', mode: 'paged', sched: 'fifo' },
+  { name: 'Add deadline scheduling', mode: 'paged', sched: 'deadline' },
+];
+function runLadder(perSec = 8, ms = 40000) {
+  const trace = makeTrace(11, perSec, ms, true);
+  return LADDER.map(l => {
+    const s = new Sim(l), all = []; let i = 0;
+    while (s.t < ms) { while (i < trace.length && trace[i].t <= s.t) all.push(s.add(trace[i++].spec)); s.tick(); }
+    const due = all.filter(r => r.arr + LANES[r.lane].ms <= ms);
+    return { ...l, tps: s.tokens / (ms / 1000), onTime: due.filter(r => r.ok).length / due.length, n: all.length };
+  });
+}
+{
+const $ = id => document.getElementById(id), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const sec = ms => (ms / 1000).toFixed(ms < 9950 ? 2 : 1) + ' s';
+let speed = 0.5, paused = false, picked = null, mine = null, R = rng(7), saidAt = -1e9, sayRank = 0;
+const samples = [], firsts = [], fly = [];
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+// Plain-language captions. Important events hold the line longer.
+function say(text, rank = 0) {
+  const now = performance.now();
+  if (now - saidAt < (rank < sayRank ? 4500 : rank ? 0 : 2200)) return;
+  saidAt = now; sayRank = rank; $('say').textContent = text;
+}
+const name = r => r.you ? 'Your request' : `${r.tag} from ${TENANTS[r.tenant]}`;
+let live = false;
+function on(type, r, g) {
+  const G = g && `GPU ${g.id}`;
+  if (type === 'first') firsts.push({ t: sim.t, lane: r.lane, app: r.tenant, ok: r.ok, w: r.first - r.arr });
+  if (type === 'reject') firsts.push({ t: sim.t, lane: r.lane, app: r.tenant, ok: false, w: null }); // a refused request counts as missed
+  if (!live) return;
+  if (type === 'arrive') { move(r, 'app-' + r.tenant, 'queue'); if (r.lane === 'fast' && sim.q.length > 6) say(`${name(r)} arrived last, but its deadline is close, so it can jump ahead.`); }
+  if (type === 'dispatch') { explain(r, g); move(r, 'queue', 'gpu' + g.id);
+    if (r.kind === 'chat' && r.joined > 1) say(`${name(r)} joined ${plural(r.joined - 1, 'other request')} already running on ${G}. Nobody had to stop.`);
+    if (r.kind === 'image') say(`Photo ${r.tag} is waiting a few milliseconds on ${G} so it can share a batch.`); }
+  if (type === 'preempt') { move(r, 'gpu' + g.id, 'queue'); say(`${G} ran out of memory blocks. ${name(r)} was paused and will pick up where it stopped.`, 1); }
+  if (type === 'reject') say(sim.q.length >= sim.cap ? `The queue is full, so ${TENANTS[r.tenant]} was told to retry shortly.` : `${TENANTS[r.tenant]} already fills half the queue, so its newest request was told to retry shortly.`, 1);
+  if (type === 'kill') say(`${G} stopped responding. The router is waiting for its missed heartbeats.`, 3);
+  if (type === 'recover') move(r, 'gpu' + g.id, 'queue');
+  if (type === 'recovered') say(`${G} is out. ${plural(r.n, 'request')} went back to the queue with all words so far kept.`, 3);
+  if (type === 'loading') say(`${G} is loading its models again.`, 3);
+  if (type === 'up') say(`${G} is back and taking work.`, 3);
+  if (type === 'cancel') say('You disconnected, so the memory your request held is free again.', 3);
+}
+const sim = new Sim({ on });
+
+// ---------- Stage ----------
+const DOES = { shop: 'Quick chats, photos', support: 'Longer answers', catalog: 'Overnight bulk work' };
+$('apps').innerHTML = Object.keys(TENANTS).map(k => `<div class="app" id="app-${k}"><b>${TENANTS[k]}</b><span>${DOES[k]}</span><b class="ot" id="ot-${k}"></b></div>`).join('');
+$('gpus').innerHTML = [0, 1].map(i => `<div class="gpu" id="gpu${i}"><header><b>GPU ${i}</b><button data-kill="${i}">Shut down GPU ${i}</button></header>
+<div class="mem" role="img" aria-label="Memory blocks on GPU ${i}">${'<span></span>'.repeat(BLOCKS)}</div><div class="over"></div><div class="foot"></div></div>`).join('');
+const cells = [0, 1].map(i => [...document.querySelectorAll(`#gpu${i} .mem span`)]);
+document.querySelectorAll('.mem').forEach((m, i) => {
+  m.onpointerover = e => { picked = sim.g[i].mem[cells[i].indexOf(e.target)] || null; };
+  m.onpointerleave = () => { picked = null; };
+});
+$('gpus').onclick = e => { const i = e.target.dataset.kill; if (i === undefined) return; sim.g[i].state === 'up' ? sim.kill(+i) : sim.revive(+i); draw(); };
+
+function put(el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } }
+const why = []; let whyAt = -1e9;
+function explain(r, g) {
+  const now = performance.now(); if (now - whyAt < 700 && !r.you) return; whyAt = now;
+  // Load just before this request was placed, as the router saw it.
+  const o = sim.g[1 - g.id], own = r.kind === 'image' ? 1 / 16 : 1 / MAX_BATCH + r.blocks / BLOCKS;
+  const was = Math.round((sim.load(g) - own) / 3 * 100), other = Math.round(sim.load(o) / 3 * 100);
+  why.unshift(`<li><span class="req ${r.lane}${r.kind === 'image' ? ' img' : ''}${r.you ? ' me' : ''}">${r.you ? 'You' : r.tag}</span><span><b>GPU ${g.id}</b> was ${was}% busy. ${o.state !== 'up' ? `GPU ${o.id} is down.` : was > other ? `GPU ${o.id} had no room.` : `GPU ${o.id} was ${other}%.`}</span></li>`);
+  why.length = Math.min(why.length, 4);
+}
+function draw() {
+  put($('why'), why.join(''));
+  const late = r => r.due < sim.t;
+  const q = [...sim.q].sort(sim.sched === 'fifo' ? (a, b) => a.arr - b.arr : (a, b) => sim.key(a) - sim.key(b));
+  const fit = matchMedia('(max-width:1000px)').matches ? 18 : 24;
+  put($('qlist'), q.slice(0, fit).map(r => `<div class="req ${r.lane}${late(r) ? ' late' : ''}${r.kind === 'image' ? ' img' : ''}${r.you ? ' me' : ''}" style="--w:${Math.max(0, Math.min(100, (r.due - sim.t) / LANES[r.lane].ms * 100)).toFixed(0)}%">${r.you ? 'You' : r.tag}<i></i></div>`).join('') || '<p class="none">Nothing is waiting. Each request is going straight to a GPU.</p>');
+  $('qn').textContent = q.length ? `${q.length} waiting` : 'Empty';
+  sim.g.forEach((g, i) => {
+    const box = $('gpu' + i), used = BLOCKS - sim.free(g);
+    g.mem.forEach((r, k) => {
+      const c = cells[i][k], cls = r ? `on ${r.lane}${r.you ? ' you' : ''}${r === picked ? ' hit' : ''}` : '';
+      if (c._c !== cls) { c._c = cls; c.className = cls; }
+      const tx = r ? (r.you ? 'U' : r.tag) : ''; if (c._t !== tx) { c._t = tx; c.textContent = tx; }
+    });
+    box.querySelector('.mem').classList.toggle('pick', !!picked && g.mem.includes(picked));
+    box.classList.toggle('off', g.state !== 'up');
+    box.querySelector('.over').textContent = { up: '', dead: 'No heartbeat', down: 'Offline', loading: 'Loading models' }[g.state];
+    const b = box.querySelector('button'); b.textContent = g.state === 'up' ? `Shut down GPU ${i}` : `Restart GPU ${i}`; b.disabled = g.state === 'dead' || g.state === 'loading';
+    put(box.querySelector('.foot'), picked && g.mem.includes(picked)
+      ? `<span><b>${picked.you ? 'Your request' : picked.tag}</b>, ${TENANTS[picked.tenant]}: ${picked.prompt} prompt and ${picked.gen} new tokens in ${picked.blocks} blocks</span>`
+      : `<span><b>${g.run.length}</b> chats running</span><span><b>${g.imgs.length + (g.cur?.imgs?.length || 0)}</b> photos</span><span><b>${Math.round(used / BLOCKS * 100)}%</b> of memory blocks used</span>`);
+  });
+  const up = sim.g.filter(g => g.state === 'up').length;
+  put($('status'), up === 2 ? '<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="9" fill="var(--ink)"/><path d="M5 9l3 3 5-6" stroke="var(--bg)" stroke-width="2.2" fill="none"/></svg>Healthy.'
+    : `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 0l9 17H0z" fill="var(--accent)"/><path d="M9 6v5M9 13v2" stroke="var(--bg)" stroke-width="2.2"/></svg>${up ? 'Running on one GPU.' : 'Both GPUs are down.'}`);
+}
+
+// ---------- Moving dots ----------
+const fx = $('fx'), cx = fx.getContext('2d'), css = getComputedStyle(document.documentElement);
+const HUE = {};
+const hues = () => { for (const k of ['fast', 'std', 'bulk', 'accent', 'line']) HUE[k] = css.getPropertyValue('--' + k).trim(); };
+let spots = {}, tall = false;
+function measure() {
+  const s = $('stage').getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1);
+  fx.width = s.width * d; fx.height = s.height * d; cx.setTransform(d, 0, 0, d, 0, 0);
+  tall = matchMedia('(max-width:1000px)').matches;
+  for (const id of ['app-shop', 'app-support', 'app-catalog', 'queue', 'gpu0', 'gpu1']) {
+    const b = $(id).getBoundingClientRect(); spots[id] = { l: b.left - s.left, r: b.right - s.left, t: b.top - s.top, b: b.bottom - s.top, x: (b.left + b.right) / 2 - s.left, y: (b.top + b.bottom) / 2 - s.top };
+  }
+}
+function path(a, b) {
+  const A = spots[a], B = spots[b];
+  if (tall) { const dn = A.y < B.y, gx = b === 'gpu1' || a === 'gpu1' ? A.l + 6 : A.x; const p = [dn ? A.x : gx, dn ? A.b : A.t], q = [B.x, dn ? B.t : B.b]; const m = (p[1] + q[1]) / 2; return [p, [p[0], m], [q[0], m], q]; }
+  const rt = A.x < B.x, off = rt ? 0 : 16, p = [rt ? A.r : A.l, A.y + off], q = [rt ? B.l : B.r, B.y + off], m = (p[0] + q[0]) / 2;
+  return [p, [m, p[1]], [m, q[1]], q];
+}
+function move(r, a, b) { if (!calm && fly.length < 140) fly.push({ a, b, c: r.you ? HUE.accent : HUE[r.lane], img: r.kind === 'image', s: performance.now(), d: 480 }); }
+const at = (P, u, k) => { const v = 1 - u; return v * v * v * P[0][k] + 3 * v * v * u * P[1][k] + 3 * v * u * u * P[2][k] + u * u * u * P[3][k]; };
+function dots(now) {
+  const w = fx.clientWidth, h = fx.clientHeight; cx.clearRect(0, 0, w, h);
+  cx.lineWidth = 2; cx.strokeStyle = HUE.line;
+  const wires = [['app-shop', 'queue'], ['app-support', 'queue'], ['app-catalog', 'queue'], ['queue', 'gpu0'], ...(tall ? [] : [['queue', 'gpu1']])];
+  for (const [a, b] of wires) { const P = path(a, b); cx.beginPath(); cx.moveTo(...P[0]); cx.bezierCurveTo(...P[1], ...P[2], ...P[3]); cx.stroke(); }
+  for (let i = fly.length - 1; i >= 0; i--) {
+    const f = fly[i], u = (now - f.s) / f.d; if (u >= 1) { fly.splice(i, 1); continue; }
+    const P = path(f.a, f.b); cx.fillStyle = f.c;
+    for (let k = 0; k < 5; k++) { const v = Math.max(0, u - k * .035); cx.globalAlpha = (1 - k * .19) * 1; const s = 7 - k * .8, x = at(P, v, 0), y = at(P, v, 1);
+      cx.beginPath(); f.img ? cx.arc(x, y, s, 0, 7) : cx.roundRect(x - s, y - s, s * 2, s * 2, 3); cx.fill(); }
+    cx.globalAlpha = 1;
+  }
+}
+
+// ---------- Numbers and charts ----------
+let lastTok = 0;
+const pct = (a, p) => a.length ? [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.ceil(a.length * p) - 1)] : null;
+function sample() {
+  while (firsts.length && firsts[0].t < sim.t - 60000) firsts.shift();
+  const w = pct(firsts.filter(f => f.lane === 'fast' && f.w !== null && f.t > sim.t - 5000).map(f => f.w), .95);
+  samples.push({ t: sim.t, tok: sim.tokens - lastTok, w, down: sim.g.some(g => g.state !== 'up') }); lastTok = sim.tokens;
+  if (samples.length > 61) samples.shift();
+}
+function kpis() {
+  const f = firsts.filter(x => x.t > sim.t - 20000), last = samples.slice(-5);
+  const w = pct(f.filter(x => x.lane === 'fast' && x.w !== null).map(x => x.w), .95);
+  const v = [['Tokens per second', Math.round(last.reduce((a, s) => a + s.tok, 0) / (last.length || 1))], ['On time', f.length ? Math.round(f.filter(x => x.ok).length / f.length * 100) + '<small>%</small>' : 'n/a'],
+    ['Interactive wait, p95', w === null ? 'n/a' : Math.round(w) + '<small> ms</small>'], ['Lost in a crash', 0 + '']];
+  v[3][1] = String(sim.n - sim.finished - sim.rejected - sim.cancelled - sim.active().length);
+  for (const k in TENANTS) { const m = f.filter(x => x.app === k); $('ot-' + k).textContent = m.length ? Math.round(m.filter(x => x.ok).length / m.length * 100) + '% on time' : ''; }
+  put($('kpi'), v.map(([k, x]) => `<div><dt>${k}</dt><dd>${x}</dd></div>`).join(''));
+}
+function chart(id, key, unit, floor, goal) {
+  const el = $(id), W = el.clientWidth, H = 210, L = 46, B = 24, T = 10; if (!W) return;
+  const vals = samples.map(s => s[key]).filter(v => v !== null), raw = Math.max(floor, ...vals), step = [100, 200, 250, 500, 1000, 2000, 2500, 5000].find(s => raw / s <= 4) || 10000, top = Math.ceil(raw / step) * step;
+  const x = i => L + (W - L - 8) * (i + 61 - samples.length) / 60, y = v => T + (H - T - B) * (1 - v / top);
+  let s = ''; for (let v = 0; v <= top; v += step) s += `<line x1="${L}" x2="${W - 8}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  samples.forEach((p, i) => { if (p.down && i) s += `<rect x="${x(i - 1)}" y="${T}" width="${x(i) - x(i - 1) + .5}" height="${H - T - B}" fill="var(--line)" opacity=".55"/>`; });
+  if (goal) s += `<line x1="${L}" x2="${W - 8}" y1="${y(goal)}" y2="${y(goal)}" stroke="var(--ink)" stroke-dasharray="3 5"/><text x="${L + 6}" y="${y(goal) - 6}" style="fill:var(--ink)">Deadline, ${goal} ms</text>`;
+  let d = '', pen = false; samples.forEach((p, i) => { if (p[key] === null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p[key]).toFixed(1)}`; pen = true; });
+  s += `<path d="${d}" fill="none" stroke="var(--plot)" stroke-width="2" stroke-linejoin="round"/><text x="${L}" y="${H - 4}">60 s ago</text><text x="${W - 8}" y="${H - 4}" text-anchor="end">Now</text>`;
+  const tip = el.nextElementSibling;
+  if (el._x !== undefined) { const i = Math.max(0, Math.min(samples.length - 1, Math.round((el._x - L) / (W - L - 8) * 60) - 61 + samples.length)), p = samples[i];
+    if (p) { s += `<line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - B}" stroke="var(--ink)"/>` + (p[key] === null ? '' : `<circle cx="${x(i)}" cy="${y(p[key])}" r="5" fill="var(--plot)" stroke="var(--panel)" stroke-width="2"/>`);
+      tip.textContent = (p[key] === null ? 'No interactive requests' : `${Math.round(p[key])} ${unit}`) + `, ${Math.round((sim.t - p.t) / 1000)} s ago`; tip.style.display = 'block'; tip.style.left = Math.min(W - tip.offsetWidth, Math.max(0, x(i) - tip.offsetWidth / 2)) + 'px'; } } else tip.style.display = 'none';
+  el.innerHTML = s;
+}
+const charts = () => { chart('c1', 'tok', 'tokens per second', 400); chart('c2', 'w', 'ms', 600, 500); };
+for (const id of ['c1', 'c2']) { const el = $(id); el.onpointermove = e => { el._x = e.clientX - el.getBoundingClientRect().left; charts(); }; el.onpointerleave = () => { el._x = undefined; charts(); }; }
+
+// ---------- Your own request ----------
+const ANSWERS = [
+  [/memory|block|cache/i, 'What happens when GPU memory runs out?', 'Nothing crashes. Each answer keeps its notes in small fixed blocks of memory. When no block is free, the router picks the least urgent answer that started most recently, pauses it, and hands its blocks to someone else. The paused answer goes back to the queue with every word it has written so far, and carries on when there is room.'],
+  [/batch/i, 'Why does batching help?', 'A GPU can work on many answers in one step for almost the same cost as one. Continuous batching goes further: after every word, finished answers leave and new ones step in, so a short question never waits for a long one to end.'],
+  [/crash|die|dead|down|fail/i, 'What if a GPU dies?', 'The router notices missed heartbeats within half a second and stops sending work there. Requests that were running go back to the queue with their words kept, and the other GPU finishes them. You would see a short pause, not an error. Try it: send this again and shut down a GPU while it streams.'],
+  [/fair|flood|noisy/i, 'How do you keep it fair?', 'The router counts how much work each app has received. An app that runs too far ahead of the others waits until they catch up, even if it marks everything as urgent. Turn on the flood option above and compare the on-time figure of each app under the two queue orders.'],
+];
+const OTHER = 'This preview has no language model inside, so it can only give scripted answers. Your request still went through the same queue, batching and memory rules as everything else on this page, and the timeline below shows what happened to it.';
+$('presets').innerHTML = ANSWERS.map((a, i) => `<button type="button" data-i="${i}">${a[1]}</button>`).join('');
+$('presets').onclick = e => { const i = e.target.dataset.i; if (i !== undefined) { $('prompt').value = ANSWERS[i][1]; ask(); } };
+const PICS = [
+  ['Running shoe', '<path d="M6 40c0-9 3-20 6-22 5 6 12 5 16 0l22 15c10 3 18 4 19 11v4H6z" style="fill:var(--fast)"/><path d="M6 46h63v5c0 2-2 3-4 3H10c-3 0-4-3-4-8z" fill="#c9ced6"/><path d="M31 21l-6 7M37 25l-6 7M43 29l-6 7" stroke="#c9ced6" stroke-width="2.5"/>'],
+  ['Coffee mug', '<path d="M52 20h8a11 11 0 010 24h-8" fill="none" style="stroke:color-mix(in srgb,var(--std),#000 22%)" stroke-width="6"/><path d="M14 10h40v36c0 5-4 8-8 8H22c-5 0-8-3-8-8z" style="fill:var(--std)"/><ellipse cx="34" cy="11" rx="20" ry="4.500" fill="#14305c"/>'],
+  ['Backpack', '<path d="M28 12c0-10 20-10 20 0" fill="none" stroke="#c9ced6" stroke-width="4"/><path d="M18 24c0-20 40-20 40 0v26c0 3-2 5-5 5H23c-3 0-5-2-5-5z" style="fill:var(--bulk)"/><path d="M25 34h26v14H25z" style="fill:color-mix(in srgb,var(--bulk),#000 28%)"/><path d="M25 39h26" stroke="#c9ced6" stroke-width="2"/>'],
+];
+$('pics').innerHTML = PICS.map((p, i) => `<button data-i="${i}"><svg viewBox="0 0 76 58" aria-hidden="true">${p[1]}</svg>${p[0]}</button>`).join('');
+$('pics').onclick = e => { const b = e.target.closest('button'); if (b) submit({ kind: 'image', prompt: 0, out: 1 }, `Label: ${PICS[b.dataset.i][0].toLowerCase()}.`, 'Photo of a ' + PICS[b.dataset.i][0].toLowerCase()); };
+function submit(spec, answer, title) {
+  if (mine && mine.r.end === null && mine.r.state !== 'cancelled') sim.cancel(mine.r);
+  if (paused) $('pause').click();
+  const r = sim.add({ tenant: 'shop', lane: $('lane').value, you: true, ...spec });
+  r.you = true; mine = { r, words: answer.split(' '), title }; me();
+}
+function ask() { const p = $('prompt').value.trim(); if (!p) { $('prompt').focus(); return; } const a = ANSWERS.find(x => x[0].test(p))?.[2] || OTHER; submit({ kind: 'chat', prompt: Math.max(12, Math.min(400, Math.round(p.length / 4) + 20)), out: a.split(' ').length }, a, p); }
+$('ask').onsubmit = e => { e.preventDefault(); ask(); };
+$('stop').onclick = () => { if (mine) { sim.cancel(mine.r); me(); } };
+function me() {
+  if (!mine) return; const { r, words, title } = mine, end = r.end ?? sim.t, over = r.end !== null || r.state === 'cancelled' || r.state === 'rejected';
+  if (mine.over) return; mine.over = over; $('stop').disabled = over;
+  $('outh').textContent = title; $('ans').className = r.gen ? '' : 'soft';
+  $('ans').textContent = r.state === 'rejected' ? 'The queue is full. The real API would answer with status 429 and a time to retry.' : r.kind === 'image' ? (r.end === null ? 'Waiting for a photo batch' : words.join(' ')) : r.gen ? words.slice(0, r.gen).join(' ') : 'Waiting in the queue';
+  const parts = [], LAB = { queued: 'In the queue', preempt: 'Paused for memory', recover: 'Moved after a crash', first: 'Writing the answer' };
+  r.log.forEach((l, i) => { const to = r.log[i + 1]?.t ?? end; if (l.what === 'done' || l.what === 'cancelled') return; parts.push([l.what === 'gpu' ? (r.kind === 'image' ? 'Batched, ' : r.gen && i > 2 ? 'Resumed, ' : 'Reading, ') + 'GPU ' + l.gpu : LAB[l.what], l.t, to]); });
+  const span = Math.max(1, end - r.arr);
+  put($('trace'), parts.map(([n, a, b]) => `<div><span>${n}</span><u><i style="left:${Math.min(99, (a - r.arr) / span * 100).toFixed(1)}%;width:${((b - a) / span * 100).toFixed(1)}%"></i></u><em>${Math.round(b - a)} ms</em></div>`).join(''));
+  $('meta').textContent = r.state === 'cancelled' ? 'Disconnected. Its memory was freed.' : r.first === null ? '' : r.kind === 'image' ? `${r.batch > 1 ? `Shared a batch with ${plural(r.batch - 1, 'other photo')}.` : 'No other photo was waiting, so it ran alone.'} ${r.ok ? 'On time.' : 'Missed its deadline.'}`
+    : `First word after ${Math.round(r.first - r.arr)} ms, ${r.ok ? 'on time' : 'past its deadline'}. ${r.end !== null ? `Finished in ${sec(r.end - r.arr)}.` : ''} ${r.preempts ? `Paused ${plural(r.preempts, 'time')}.` : ''}`;
+}
+
+// ---------- Race ----------
+let race = null;
+function newRace() {
+  const Q = rng(5), specs = []; while (specs.length < 40) { const x = randomRequest(Q); if (x.kind === 'chat') specs.push(x); }
+  race = [LADDER[0], LADDER[4]].map((l, i) => { const s = new Sim(l), rs = specs.map(x => s.add(x)); return { s, rs, at: null, box: $('r' + i), clock: $(`r${i}t`) }; });
+  race.forEach(x => { if (!x.box.children.length) x.box.innerHTML = '<i></i>'.repeat(40); }); 
+}
+function stepRace(ms) { let busy = false; for (const x of race) { for (let k = 0; k < ms && x.at === null; k++) { x.s.tick(); if (x.s.finished === 40) x.at = x.s.t; } if (x.at === null) busy = true; } return busy; }
+function drawRace() { for (const x of race) { x.rs.forEach((r, i) => x.box.children[i].style.setProperty('--h', Math.round(r.gen / r.out * 100) + '%')); x.clock.textContent = sec(x.at ?? x.s.t) + (x.at === null ? '' : ', done'); } }
+newRace(); stepRace(120000); drawRace(); let racing = false;
+$('go').onclick = () => { newRace(); racing = true; drawRace(); $('go').textContent = 'Restart the race'; };
+
+// ---------- Ladder ----------
+{ const L = runLadder(10), top = Math.max(...L.map(l => l.tps));
+  const bars = (t, f, w) => `<div class="col"><h3>${t}</h3><div class="bars">${L.map(l => `<div><span>${l.name}</span><u><i style="width:${w(l)}%"></i></u><b>${f(l)}</b></div>`).join('')}</div></div>`;
+  $('ladder').innerHTML = bars('Tokens per second', l => Math.round(l.tps), l => l.tps / top * 100) + bars('Requests on time', l => Math.round(l.onTime * 100) + '%', l => l.onTime * 100); }
+$('assume').innerHTML = [`One text step takes ${COST.step} ms, plus ${COST.perSeq} ms for each answer in the batch and ${COST.perPromptToken} ms for each prompt token.`, `One photo batch takes ${COST.imgBase} ms, plus ${COST.imgEach} ms for each photo.`,
+  `Each GPU has ${BLOCKS} memory blocks of ${BLOCK} tokens. That is about 24 MB for Qwen2.5-0.5B, kept small on purpose so memory pressure is visible.`, `At most ${MAX_BATCH} chats run together, and the queue holds ${QUEUE_CAP}. One app can fill at most half of it.`,
+  'A missed heartbeat is noticed after 500 ms, and a restarted GPU needs 2 seconds. A real model load will take longer.', 'These costs are guesses. Real runs will replace them, and the size of every gain on this page will change.'].map(x => `<li>${x}</li>`).join('');
+
+// ---------- Controls and clock ----------
+const users = () => { $('un').textContent = $('users').value; }; $('users').oninput = users; users();
+$('sched').onchange = e => { sim.sched = e.target.value; say(sim.sched === 'fifo' ? 'Now serving strictly in order of arrival. Watch urgent requests miss their deadlines.' : 'Now serving the nearest deadline first, with a fairness limit for each app.', 3); };
+$('speed').onchange = e => { speed = +e.target.value; };
+$('noisy').onchange = e => { say(e.target.checked ? 'Catalog job is now flooding the router and marking everything as interactive.' : 'The flood has stopped.', 3); };
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; };
+function advance(ms) {
+  for (let k = 0; k < ms; k++) {
+    if (R() < rate($('users').value * .1, $('burst').checked, sim.t) / 1000) sim.add(randomRequest(R));
+    if ($('noisy').checked && R() < .006) sim.add(randomRequest(R, true));
+    sim.tick(); if (sim.t % 1000 === 0) sample();
+  }
+}
+advance(65800); live = true;
+let prev = performance.now(), owe = 0, drew = 0, slow = 0;
+function frame(now) {
+  const dt = Math.min(60, now - prev); prev = now;
+  if (!paused) { owe += dt * speed; const n = Math.floor(owe); owe -= n; advance(n); }
+  if (racing) { racing = stepRace(Math.round(dt * 4)); drawRace(); if (!racing) $('go').textContent = 'Run it again'; }
+  dots(now);
+  if (now - drew > 80) { drew = now; draw(); me(); }
+  if (now - slow > 500) { slow = now; kpis(); charts(); }
+  requestAnimationFrame(frame);
+}
+const sizer = new ResizeObserver(() => { measure(); charts(); }); sizer.observe($('stage'));
+// ---------- Palettes ----------
+const PALS = { aurora: 'Aurora', graphite: 'Graphite', paper: 'Paper' };
+$('pal').innerHTML = Object.entries(PALS).map(([k, n]) => `<button data-p="${k}"><i data-pal="${k}">${['bg', 'accent', 'fast', 'std', 'bulk'].map(c => `<u style="background:var(--${c})"></u>`).join('')}</i>${n}</button>`).join('');
+function palette(k) {
+  document.documentElement.dataset.pal = k; hues(); charts();
+  for (const b of $('pal').children) b.setAttribute('aria-pressed', b.dataset.p === k);
+  try { localStorage.setItem('pyre-palette-2', k); } catch {}
+}
+$('pal').onclick = e => { const b = e.target.closest('button'); if (b) palette(b.dataset.p); };
+let saved; try { saved = localStorage.getItem('pyre-palette-2'); } catch {}
+palette(PALS[saved] ? saved : 'aurora');
+measure(); draw(); kpis(); charts(); $('say').textContent = 'Requests from three apps share two GPUs. Point at a memory block to see who owns it.'; saidAt = performance.now();
+window.pyre = { sim }; requestAnimationFrame(frame);
+}
+</script></body></html>
