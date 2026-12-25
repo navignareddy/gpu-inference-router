@@ -3,7 +3,7 @@
 > One front door for several AI models. It decides who runs next, on which GPU, and with how much memory, and it shows every decision live.
 
 **Build window:** weeks 5-8 (assumes 25-30 hours a week)
-**Status:** weeks 5 to 7 are built and tested without a GPU. The GPU runs, the vLLM trial, benchmarks and the write-up are still to do. Nothing is measured on a GPU yet.
+**Status:** weeks 5 to 7 are built, and the first GPU benchmarks are in the README. The final benchmark round, the vLLM comparison, the public replay and the write-up are still to do.
 **Cost:** $0. Every platform has a free tier that needs no card, and every tool is open source.
 **UI preview:** [`ui/index.html`](../ui/index.html), running on simulated data.
 

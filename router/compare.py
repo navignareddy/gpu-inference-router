@@ -25,7 +25,20 @@ def free_port():
         return s.getsockname()[1]
 
 
-def run(mode, traffic, path, extra):
+async def play_and_kill(url, traffic, kill_at):
+    async def kill():
+        await asyncio.sleep(kill_at)
+        async with httpx.AsyncClient() as client:
+            await client.post(url + "/v1/gpus/0/kill")
+
+    killer = asyncio.create_task(kill()) if kill_at else None
+    result = await play(url, traffic)
+    if killer:
+        await killer
+    return result
+
+
+def run(mode, traffic, path, extra, kill_at=None):
     port = free_port()
     url = f"http://127.0.0.1:{port}"
     server = subprocess.Popen([sys.executable, "-m", "router", "--mode", mode, "--port", str(port), "--log", str(path), *extra],
@@ -42,7 +55,7 @@ def run(mode, traffic, path, extra):
             time.sleep(0.1)
         else:
             sys.exit("The router did not answer within 10 minutes.")
-        statuses, lag = asyncio.run(play(url, traffic))
+        statuses, lag = asyncio.run(play_and_kill(url, traffic, kill_at))
     finally:
         server.terminate()
         server.wait()
@@ -60,16 +73,18 @@ def main():
     add_traffic_args(p, rate=8, seconds=20, mix="mixed")
     p.add_argument("--out", type=Path, default=Path("runs"), help="folder for the event logs")
     p.add_argument("--modes", nargs="+", choices=MODES, default=MODES)
+    p.add_argument("--kill-at", type=float, help="kill GPU 0 this many seconds into the traffic")
     p.add_argument("--repeat", type=int, default=1, help="play the traffic this many times and show the median and range")
     add_engine_args(p)
     a = p.parse_args()
     extra = ["--engine", a.engine]
-    for flag, value in (("--device", a.device), ("--chat-model", a.chat_model), ("--gpus", a.gpus), ("--blocks", a.blocks)):
+    for flag, value in (("--device", a.device), ("--chat-model", a.chat_model), ("--gpus", a.gpus), ("--blocks", a.blocks),
+                        ("--chat-batch", a.chat_batch)):
         extra += [flag, str(value)] if value else []
     a.out.mkdir(parents=True, exist_ok=True)
-    traffic = make_traffic(a.seed, a.rate, a.seconds, a.mix, a.bursty)
+    traffic = make_traffic(a.seed, a.rate, a.seconds, a.mix, a.bursty, a.flood)
     print(f"{len(traffic)} requests over {a.seconds:g} s, mix {a.mix}, seed {a.seed}\n")
-    runs = [run(mode, traffic, a.out / f"compare-{mode}-{i}.jsonl", extra)
+    runs = [run(mode, traffic, a.out / f"compare-{mode}-{i}.jsonl", extra, a.kill_at)
             for i in range(1, a.repeat + 1) for mode in a.modes]  # in turn, so a slow spell hits every mode
     (a.out / "summary.json").write_text(json.dumps({"traffic": vars(a) | {"out": str(a.out)}, "runs": runs}, indent=1))
     print(table(runs))

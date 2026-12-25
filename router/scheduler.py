@@ -110,7 +110,7 @@ class BlockPool:
 
 
 class Gpu:
-    def __init__(self, id, blocks):
+    def __init__(self, id, blocks, chat_batch=CHAT_BATCH):
         self.id = id
         self.up = False
         self.chats = []
@@ -118,7 +118,7 @@ class Gpu:
         self.photos_running = []
         self.pool = BlockPool(blocks)
         self.closed = False  # a static group has started
-        self.chat_batch = CHAT_BATCH  # both shrink if the GPU runs out of real memory
+        self.chat_slots = self.chat_batch = chat_batch  # chat_batch and photo_batch shrink if real memory runs out
         self.photo_batch = PHOTO_BATCH
         self.photos_went_last = False
         self.wake = asyncio.Event()
@@ -129,17 +129,18 @@ class Gpu:
 
     @property
     def load(self):
-        return len(self.chats) / CHAT_BATCH + self.pool.used / self.pool.size + len(self.photos) / PHOTO_LINE
+        return len(self.chats) / self.chat_slots + self.pool.used / self.pool.size + len(self.photos) / PHOTO_LINE
 
 
 class Scheduler:
-    def __init__(self, log: EventLog, front, gpus=2, blocks=128, mode="deadline", limit=60, app_limit=30):
+    def __init__(self, log: EventLog, front, gpus=2, blocks=128, mode="deadline", chat_batch=CHAT_BATCH, limit=60,
+                 app_limit=30):
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         self.log, self.front, self.mode = log, front, mode
         self.limit, self.app_limit = limit, app_limit
         self.paged = mode in ("paged", "deadline")
-        self.gpus = [Gpu(i, blocks) for i in range(gpus)]
+        self.gpus = [Gpu(i, blocks, chat_batch) for i in range(gpus)]
         self.queue = []
         self.served = {}  # app -> work done for it: 1 per prompt token, 2 per answer token, 20 per photo
         self._ids = itertools.count(1)
@@ -245,8 +246,8 @@ class Scheduler:
 
     def _make_room(self, r):
         """Pause one less urgent chat so that an urgent one can start. True if it helped."""
-        if self.mode != "deadline" or r.kind != "chat" or r.due - self.log.now() > URGENT:
-            return False
+        if self.mode != "deadline" or r.kind != "chat" or not 0 <= r.due - self.log.now() <= URGENT:
+            return False  # not urgent yet, or already late, when a pause would only cost speed
         best = None
         for g in self.gpus:
             v = self._victim(g, [c for c in g.chats if RANK[c.priority] > RANK[r.priority] and c.pauses < MAX_PAUSES])

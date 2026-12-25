@@ -21,8 +21,12 @@ QUESTIONS = ("Write a friendly reply to a customer who asks about delivery.", "S
 APPS = ("shop", "support", "catalog")
 
 
-def make_traffic(seed, rate, seconds, mix="mixed", bursty=False):
+def make_traffic(seed, rate, seconds, mix="mixed", bursty=False, flood=0):
     """A list of (send time in seconds, request) with random arrivals at the given average rate."""
+    if flood:
+        rng = random.Random(seed + 1)
+        extra = [(t, chat(rng, "flood", "interactive", (60, 160), (80, 200))) for t, _ in make_traffic(seed + 1, flood, seconds)]
+        return sorted(make_traffic(seed, rate, seconds, mix, bursty) + extra, key=lambda x: x[0])
     rng = random.Random(seed)
     out, t = [], 0.0
     peak = rate * 3 if bursty else rate
@@ -105,6 +109,8 @@ def add_traffic_args(p, rate, seconds, mix):
     p.add_argument("--seconds", type=float, default=seconds)
     p.add_argument("--mix", choices=("mixed", "photos"), default=mix)
     p.add_argument("--bursty", action="store_true")
+    p.add_argument("--flood", type=float, default=0,
+                   help="extra requests per second from one more app that marks everything interactive")
     p.add_argument("--seed", type=int, default=1)
 
 
@@ -113,7 +119,7 @@ def main():
     p.add_argument("--url", default="http://127.0.0.1:8000")
     add_traffic_args(p, rate=5, seconds=20, mix="mixed")
     a = p.parse_args()
-    statuses, lag = asyncio.run(play(a.url, make_traffic(a.seed, a.rate, a.seconds, a.mix, a.bursty)))
+    statuses, lag = asyncio.run(play(a.url, make_traffic(a.seed, a.rate, a.seconds, a.mix, a.bursty, a.flood)))
     print("Replies by status:", dict(statuses))
     print(f"Latest send was {lag:.0f} ms behind schedule.")
 

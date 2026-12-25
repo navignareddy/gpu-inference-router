@@ -35,7 +35,7 @@ class ChatBody(BaseModel):
     stream: bool = True
 
 
-def create_app(front=None, models=None, mode="deadline", blocks=128, log_path=None):
+def create_app(front=None, models=None, mode="deadline", blocks=128, chat_batch=16, log_path=None):
     """`models` holds one function per GPU. Each is called in that GPU's process to load its model."""
     front = front or FakeFront()
     models = models or [FakeModel] * 2
@@ -43,8 +43,8 @@ def create_app(front=None, models=None, mode="deadline", blocks=128, log_path=No
     @asynccontextmanager
     async def lifespan(app):
         log = EventLog(log_path, engine=front.name, chat_model=front.chat_model, photo_model=front.photo_model,
-                       device=front.device, mode=mode, gpus=len(models), blocks=blocks)
-        scheduler = Scheduler(log, front, gpus=len(models), blocks=blocks, mode=mode)
+                       device=front.device, mode=mode, gpus=len(models), blocks=blocks, chat_batch=chat_batch)
+        scheduler = Scheduler(log, front, gpus=len(models), blocks=blocks, mode=mode, chat_batch=chat_batch)
         engines = [ProcessEngine(m, f"gpu{i}") for i, m in enumerate(models)]
         workers = [Worker(e, scheduler, g) for e, g in zip(engines, scheduler.gpus)]
         finishes = deque(maxlen=20)
