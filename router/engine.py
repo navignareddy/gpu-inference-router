@@ -1,9 +1,10 @@
-"""Engines run the models. The fake one only sleeps, so it needs no GPU.
+"""Engines run the models. The fake one here only sleeps, so it needs no GPU and no download.
+The real one is in torch_engine.py. Both have the same methods:
 
-A real engine implements the same two methods:
-
-    classify(photos)          -> one (label, score) per photo
-    chat_step(chats, slots)   -> one token or None per chat; sets chat.done on the last token
+    new_chat(prompt, max_tokens)  -> a Chat
+    new_photo(data)               -> whatever classify() takes; ValueError if it isn't a photo
+    classify(photos)              -> one (label, score) per photo
+    chat_step(chats, slots)       -> one piece of text or None per chat; sets chat.done at the end
 """
 import asyncio
 import hashlib
@@ -13,7 +14,7 @@ from dataclasses import dataclass
 PROMPT_TOKENS_PER_STEP = 256
 
 
-@dataclass
+@dataclass(eq=False)
 class Chat:
     """What the engine knows about one chat."""
 
@@ -38,6 +39,7 @@ class FakeCosts:
 
 class FakeEngine:
     name = "fake"
+    device = "none"
     chat_model = "fake-chat"
     photo_model = "fake-photo"
 
@@ -54,6 +56,9 @@ class FakeEngine:
     def new_chat(self, prompt, max_tokens):
         tokens = max(1, math.ceil(len(prompt) / 4))  # about four characters per token
         return Chat(prompt, max_tokens, prompt_tokens=tokens, prompt_left=tokens)
+
+    def new_photo(self, data):
+        return data
 
     async def classify(self, photos):
         await self._work(self.costs.photo_base + self.costs.per_photo * len(photos))

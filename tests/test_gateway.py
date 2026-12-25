@@ -18,7 +18,7 @@ from router.report import load, summarize
 def serve(tmp_path):
     running = []
 
-    def start(slowdown=0.1, mode="batched"):
+    def start(slowdown=0.1, mode="continuous"):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -72,8 +72,16 @@ def test_classify_and_bad_input(serve):
     assert c.post("/v1/chat", json={"prompt": "hi", "priority": "vip"}).status_code == 422
 
 
+def test_a_file_that_is_not_a_photo_gets_a_400(serve, monkeypatch):
+    def refuse(self, data):
+        raise ValueError("Not a photo.")
+    monkeypatch.setattr(FakeEngine, "new_photo", refuse)
+    r = serve().post("/v1/classify", content=b"x")
+    assert (r.status_code, r.json()["detail"]) == (400, "Not a photo.")
+
+
 def test_overload_returns_429_with_retry_after(serve, tmp_path):
-    c = serve(slowdown=20)
+    c = serve(slowdown=20, mode="static")
     with c.stream("POST", "/v1/chat", json={"prompt": "hold the GPU"}):
         wait_for_event(tmp_path / "log.jsonl", "dispatch")
         threads = [threading.Thread(target=lambda: _try_chat(c)) for _ in range(30)]

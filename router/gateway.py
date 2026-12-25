@@ -33,12 +33,13 @@ class ChatBody(BaseModel):
     stream: bool = True
 
 
-def create_app(engine=None, mode="batched", log_path=None):
+def create_app(engine=None, mode="continuous", log_path=None):
     engine = engine or FakeEngine()
 
     @asynccontextmanager
     async def lifespan(app):
-        log = EventLog(log_path, engine=engine.name, mode=mode, gpus=1)
+        log = EventLog(log_path, engine=engine.name, chat_model=engine.chat_model, photo_model=engine.photo_model,
+                       device=engine.device, mode=mode, gpus=1)
         queue = RequestQueue(log)
         worker = Worker(engine, queue, log, mode=mode)
         finishes = deque(maxlen=20)
@@ -89,7 +90,11 @@ def create_app(engine=None, mode="batched", log_path=None):
                 raise HTTPException(413, "Photos can be up to 8 MB.")
         if not photo:
             raise HTTPException(400, "Send the photo's bytes as the request body.")
-        r = Request("photo", app_name, priority, bytes(photo))
+        try:
+            photo = await asyncio.to_thread(engine.new_photo, bytes(photo))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        r = Request("photo", app_name, priority, photo)
         submit(r)
         return {"id": r.id, **await finish_or_cancel(http, app.state.queue, r, r.out.get())}
 
@@ -117,7 +122,7 @@ def create_app(engine=None, mode="batched", log_path=None):
     async def health(response: Response):
         ok = not app.state.task.done()
         response.status_code = 200 if ok else 503
-        return {"ok": ok, "engine": engine.name, "mode": mode, "queued": len(app.state.queue)}
+        return {"ok": ok, "engine": engine.name, "device": engine.device, "mode": mode, "queued": len(app.state.queue)}
 
     @app.get("/metrics")
     async def metrics():

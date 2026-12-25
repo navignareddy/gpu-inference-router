@@ -33,7 +33,7 @@ class StepEngine(FakeEngine):
 
 
 class Rig:
-    def __init__(self, mode="batched", **kw):
+    def __init__(self, mode="static", **kw):
         self.log, self.engine, self.events = EventLog(engine="fake", mode=mode), StepEngine(), []
         self.log.listen(self.events.append)
         self.queue = RequestQueue(self.log)
@@ -59,7 +59,7 @@ class Rig:
             await self.settle()
 
 
-def rig_test(mode="batched", **kw):
+def rig_test(mode="static", **kw):
     """Run an async test body with a rig whose worker starts when the body calls start()."""
     def wrap(body):
         def test():
@@ -124,6 +124,28 @@ async def test_a_chat_batch_is_closed_and_pays_for_finished_rows(rig):
     await rig.step(2)
     assert rig.engine.calls[:4] == [("chat", 2, 2), ("chat", 1, 2), ("chat", 1, 2), ("chat", 1, 1)]
     assert late.state == "finished"
+
+
+@rig_test("continuous")
+async def test_continuous_chats_join_and_leave_after_every_step(rig):
+    short, long = rig.chat(tokens=1), rig.chat(tokens=4)
+    await rig.start()
+    late = rig.chat(tokens=1)
+    await rig.step(2)
+    assert (short.state, late.state, long.state) == ("finished", "finished", "running")
+    assert late.batch == 2
+    await rig.step(2)
+    assert rig.engine.calls == [("chat", 2, 2), ("chat", 2, 2), ("chat", 1, 1), ("chat", 1, 1)]
+
+
+@rig_test("continuous", chat_batch=2)
+async def test_continuous_never_exceeds_its_batch_size(rig):
+    for _ in range(5):
+        rig.chat(tokens=3)
+    await rig.start()
+    await rig.step(12)
+    assert max(c[1] for c in rig.engine.calls) == 2
+    assert len(rig.queue) == 0
 
 
 @rig_test(photo_wait_ms=0)
@@ -202,7 +224,7 @@ async def test_every_arrival_ends_exactly_once(rig):
 
 def test_a_late_viewer_gets_the_header_and_unfinished_requests(tmp_path):
     async def go():
-        log = EventLog(tmp_path / "log.jsonl", engine="fake", mode="batched")
+        log = EventLog(tmp_path / "log.jsonl", engine="fake", mode="static")
         for id in ("r1", "r2"):
             log.emit("arrive", id)
         log.emit("finish", "r1")

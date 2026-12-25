@@ -22,6 +22,7 @@ class Request:
     arrived: float = 0
     first: Optional[float] = None
     tokens: int = 0
+    batch: int = 0  # how many shared the GPU when it started
     state: str = "new"  # queued, running, finished, cancelled, failed
     out: asyncio.Queue = field(default_factory=asyncio.Queue)
 
