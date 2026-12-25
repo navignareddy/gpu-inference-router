@@ -49,9 +49,9 @@ You need a free [Kaggle](https://www.kaggle.com) account with a verified phone n
 
 1. [Open the notebook in Kaggle](https://www.kaggle.com/kernels/welcome?src=https://github.com/navignareddy/gpu-inference-router/blob/main/notebooks/kaggle_gpu.ipynb).
 2. In the settings on the right, set **Accelerator** to **GPU T4 x2** and turn **Internet** on.
-3. Choose **Run All**.
-4. When it finishes, download `results.zip` from the Output section.
-5. Stop the session so it doesn't use up your weekly GPU hours.
+3. Choose **Save Version**, then **Save & Run All**. It runs in the background for most of an hour, so you can close the page.
+4. When it finishes, download `results.zip` from that version's Output.
+5. Stop any open session so it doesn't use up your weekly GPU hours.
 
 ## Use the API
 
