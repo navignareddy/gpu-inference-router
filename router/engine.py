@@ -1,29 +1,35 @@
-"""Engines run the models. The fake one here only sleeps, so it needs no GPU and no download.
-The real one is in torch_engine.py. Both have the same methods:
+"""What an engine is, and the fake one, which only sleeps and needs no GPU or download.
 
-    new_chat(prompt, max_tokens)  -> a Chat
-    new_photo(data)               -> whatever classify() takes; ValueError if it isn't a photo
-    classify(photos)              -> one (label, score) per photo
-    chat_step(chats, slots)       -> one piece of text or None per chat; sets chat.done at the end
+An engine has two halves. The front runs in the gateway and handles text and photos:
+
+    new_chat(prompt, max_tokens) -> Chat
+    new_photo(data)              -> whatever classify() takes; ValueError if it isn't a photo
+    accept(chat, token)          -> the text the token adds; sets chat.done at the end
+
+The model runs in its own process, one per GPU, and remembers nothing about requests:
+
+    step(items)       -> the next token for each (blocks, start, tokens). It reads the tokens into
+                         the chat's memory blocks, beginning at position `start`.
+    classify(photos)  -> one (label, score) per photo
 """
-import asyncio
 import hashlib
 import math
+import time
 from dataclasses import dataclass
-
-PROMPT_TOKENS_PER_STEP = 256
 
 
 @dataclass(eq=False)
 class Chat:
-    """What the engine knows about one chat."""
-
-    prompt: str
+    ids: list  # prompt tokens, then answer tokens
+    prompt_tokens: int
     max_tokens: int
-    prompt_tokens: int = 0
-    prompt_left: int = 0
-    generated: int = 0
     done: bool = False
+    shown: int = 0  # ids[:shown] have been turned into text
+    start: int = 0  # where decoding restarts, so spaces and accents come out right
+
+    @property
+    def generated(self):
+        return len(self.ids) - self.prompt_tokens
 
 
 @dataclass(frozen=True)
@@ -37,54 +43,48 @@ class FakeCosts:
     per_photo: float = 2.2
 
 
-class FakeEngine:
+class FakeFront:
     name = "fake"
     device = "none"
     chat_model = "fake-chat"
     photo_model = "fake-photo"
 
-    LABELS = ("sneaker", "backpack", "coffee mug", "sunglasses", "wristwatch", "desk lamp")
     WORDS = (
         "This answer comes from the fake engine, so the words are scripted and only the timing matters. "
         "Your request waited in the queue, joined a batch, and is now streaming back one token at a time. "
     ).split()
 
-    def __init__(self, costs=FakeCosts(), slowdown=1.0):
-        self.costs = costs
-        self.slowdown = slowdown
-
     def new_chat(self, prompt, max_tokens):
-        tokens = max(1, math.ceil(len(prompt) / 4))  # about four characters per token
-        return Chat(prompt, max_tokens, prompt_tokens=tokens, prompt_left=tokens)
+        n = max(1, math.ceil(len(prompt) / 4))  # about four characters per token
+        return Chat([0] * n, n, max_tokens)
 
     def new_photo(self, data):
         return data
 
-    async def classify(self, photos):
-        await self._work(self.costs.photo_base + self.costs.per_photo * len(photos))
+    def accept(self, chat, token):
+        text = self.WORDS[chat.generated % len(self.WORDS)] + " "
+        chat.ids.append(token)
+        chat.done = chat.generated >= chat.max_tokens
+        return text
+
+
+class FakeModel:
+    LABELS = ("sneaker", "backpack", "coffee mug", "sunglasses", "wristwatch", "desk lamp")
+
+    def __init__(self, costs=FakeCosts(), slowdown=1.0):
+        self.costs, self.slowdown = costs, slowdown
+
+    def step(self, items):
+        read = sum(len(tokens) for _, _, tokens in items if len(tokens) > 1)
+        self._work(self.costs.step + self.costs.per_chat * len(items) + self.costs.per_prompt_token * read)
+        return [0] * len(items)
+
+    def classify(self, photos):
+        self._work(self.costs.photo_base + self.costs.per_photo * len(photos))
         return [self._label(p) for p in photos]
 
-    async def chat_step(self, chats, slots):
-        """One model step. `slots` can exceed len(chats): a static batch still pays for finished rows."""
-        budget = PROMPT_TOKENS_PER_STEP
-        tokens = []
-        for c in chats:
-            if c.prompt_left:
-                n = min(budget, c.prompt_left)
-                c.prompt_left -= n
-                budget -= n
-                if c.prompt_left:
-                    tokens.append(None)
-                    continue
-            tokens.append(self.WORDS[c.generated % len(self.WORDS)] + " ")
-            c.generated += 1
-            c.done = c.generated >= c.max_tokens
-        read = PROMPT_TOKENS_PER_STEP - budget
-        await self._work(self.costs.step + self.costs.per_chat * slots + self.costs.per_prompt_token * read)
-        return tokens
-
-    async def _work(self, ms):
-        await asyncio.sleep(ms * self.slowdown / 1000)
+    def _work(self, ms):
+        time.sleep(ms * self.slowdown / 1000)
 
     def _label(self, photo):
         h = hashlib.sha256(photo).digest()

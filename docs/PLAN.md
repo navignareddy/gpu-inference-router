@@ -3,7 +3,7 @@
 > One front door for several AI models. It decides who runs next, on which GPU, and with how much memory, and it shows every decision live.
 
 **Build window:** weeks 5-8 (assumes 25-30 hours a week)
-**Status:** weeks 5 and 6 run on real models: the gateway, queue, event log, photo batching, continuous batching and streaming. The GPU runs, the vLLM trial and everything from week 7 are still to do. Nothing is measured on a GPU yet.
+**Status:** weeks 5 to 7 are built and tested without a GPU. The GPU runs, the vLLM trial, benchmarks and the write-up are still to do. Nothing is measured on a GPU yet.
 **Cost:** $0. Every platform has a free tier that needs no card, and every tool is open source.
 **UI preview:** [`ui/index.html`](../ui/index.html), running on simulated data.
 
@@ -93,7 +93,7 @@ Each request may set `app` and `priority`. Overload returns status 429 with a `R
 
 One JSON line per event: time, event type, request, app, GPU, batch size, blocks held.
 
-`arrive, dispatch, first_token, token, preempt, recover, finish, reject, cancel, error, worker_down, worker_up`
+`arrive, dispatch, grow, first_token, token, preempt, recover, finish, reject, cancel, error, worker_down, worker_up`
 
 ## 6. Memory: making the hard part happen
 
@@ -135,7 +135,7 @@ Always report which setting was used. Say plainly that the limit is artificial, 
 | Event | What the router does |
 |---|---|
 | User disconnects | Cancel before the next token step and free the blocks |
-| Worker crashes | Notice an exited process at once, or missed heartbeats within 500 ms. Requeue its requests with the words so far, and finish them on the other GPU |
+| Worker crashes | Notice an exited process at once, or after 2 seconds without a heartbeat (500 ms gave a busy laptop too little room). Requeue its requests with the words so far, and finish them on the other GPU |
 | Same token sent twice | Tokens are numbered, so the gateway drops repeats |
 | Both GPUs are down | Hold the queue up to its limit, then return 429 |
 | GPU runs out of real memory | Fail that one step, requeue the batch, and lower the batch limit |
