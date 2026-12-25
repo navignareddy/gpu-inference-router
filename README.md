@@ -2,7 +2,7 @@
 
 One front door for several AI models. It decides which request runs next, on which GPU, and with how much memory, and it shows every decision live.
 
-> **Status: early build.** The router runs two real open-source models: Qwen2.5-0.5B for chat and ResNet-50 for photos. Queueing, batching and token streaming work. The second GPU, deadline scheduling, paged memory and crash recovery come next. Nothing has been benchmarked on a GPU yet.
+> **Status: working, not benchmarked yet.** The router runs two real open-source models, Qwen2.5-0.5B for chat and ResNet-50 for photos, with one process per GPU. Batching, paged memory, deadline scheduling and crash recovery all work. GPU benchmarks come next.
 
 ![Mission control: requests flow from three apps through a queue to two GPUs, with every memory block labeled](docs/mission-control.png)
 
@@ -73,29 +73,45 @@ curl --data-binary @photo.jpg 'http://127.0.0.1:8000/v1/classify?app=shop&priori
 
 `priority` is `interactive`, `standard` or `batch`. At most 60 requests wait at once, and 30 from one app. Beyond that the router answers 429 with a `Retry-After` header.
 
-## Compare the versions
+## Shut down a GPU mid-answer
 
 ```bash
-python -m router.compare
+python -m router --demo
 ```
 
-This sends the same 10 seconds of photo traffic, about 150 a second, to each version and reads the results from their event logs. Add `--mix mixed --rate 5` for chats and photos, or `--engine real` for the real models.
+Send a question on the page, then press **Shut down** on the GPU that holds the white blocks. The answer carries on from the other GPU, and the first one restarts a few seconds later. To see it with the real models, use `python -m router --engine real --gpus 2`, which runs two copies on a Mac and needs about 6 GB of free memory.
 
-| Mode | What it does |
+## Compare the versions
+
+Each mode adds one idea to the one before it:
+
+| Mode | What it adds |
 |---|---|
-| `naive` | One request at a time |
-| `static` | Groups of up to 8 photos or 16 chats. New chats wait for the group to finish |
-| `continuous` | Chats join and leave after every token. This is the default |
+| `naive` | Nothing. One request at a time on each GPU |
+| `static` | Groups of up to 8 photos or 16 chats. A chat group is closed until all of it is done |
+| `continuous` | Chats join and leave after every token |
+| `paged` | A chat holds only the memory it uses, in blocks of 16 tokens, and is paused if they run out |
+| `deadline` | Nearest deadline first, with a fair share per app. This is the default |
 
-One run on the **fake engine**:
+To send the same traffic to all five and compare them:
 
-| | One at a time | Batched |
-|---|---|---|
-| Photos per second | 91 | 153 |
-| Refused | 567 of 1,536 | 0 |
-| Wait for a label, p50 | 659 ms | 29 ms |
+```bash
+python -m router.compare --bursty
+```
 
-Those step times are assumptions, so this shows that the batching logic works. It does not show how fast a GPU is.
+Results are read from each run's event log. Add `--engine real` for the real models, or `--mix photos --rate 150` for photos only.
+
+One run on the **fake engine**, two GPUs, 174 requests over 20 seconds:
+
+| | Tokens per second | Wait for the first result, p50 | On time |
+|---|---|---|---|
+| One at a time | 106 | 38.4 s | 4% |
+| + batching | 283 | 13.4 s | 31% |
+| + continuous batching | 436 | 6.5 s | 47% |
+| + paged memory | 655 | 0.05 s | 74% |
+| + deadline scheduling | 656 | 0.05 s | 96% |
+
+The step times are assumptions, so this shows that each idea does its job. It does not show how fast a GPU is. The last step is meant to raise the on-time share and leave the speed alone.
 
 ## Replay a run
 
@@ -111,7 +127,7 @@ python -m router.check   # do batched answers match answers written alone? Needs
 
 ## Try the design preview
 
-This page simulates the finished router in the browser, including the parts that are not built yet.
+This page simulates the router in the browser, with nothing to install. The live page above shows the real one.
 
 **[Open the live preview](https://navignareddy.github.io/gpu-inference-router/)**
 
@@ -131,19 +147,22 @@ Things to try:
 - Turn on "One app floods the router" and switch the queue order. Watch each app's on-time share.
 - Race one-at-a-time serving against the router on the same 40 questions.
 
+## How it works
+
+- **The gateway decides, the GPUs compute.** Each GPU has its own process that remembers nothing about requests. If it dies, the gateway still has every word and finishes the work elsewhere.
+- **Memory is really paged.** Each GPU has one fixed pool of blocks per model layer, and a chat's memory can sit in any of them. The pool is kept small on purpose (96 MB with the real models), to stand in for larger models and longer chats.
+- **Late requests step back** instead of blocking ones that can still be on time.
+- **Not covered:** if the gateway itself crashes, running requests are lost.
+
 ## What comes next
 
-- **Paged KV cache:** memory is handed out in small blocks as answers grow, with preemption when it runs out.
-- **Deadline scheduling with fairness:** the nearest deadline goes first, and no app can crowd out the others.
-- **Crash recovery:** if a GPU worker dies, its requests finish on the other GPU.
-
-It is designed to run on two free Kaggle T4 GPUs with open-source tools only.
+Benchmarks on two free Kaggle T4 GPUs, a comparison with vLLM, and a recorded GPU run to replay.
 
 ## Contents
 
 | Path | What it is |
 |---|---|
-| [`router/`](router) | The gateway, queue, worker, engines, load generator and reports |
+| [`router/`](router) | The gateway, scheduler, GPU processes, engines, load generator and reports |
 | [`notebooks/`](notebooks) | The Kaggle GPU run |
 | [`tests/`](tests) | Tests for the scheduling rules and the HTTP API |
 | [`ui/live.html`](ui/live.html) | The live page, fed by the router's events or a saved log |

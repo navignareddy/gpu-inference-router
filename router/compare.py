@@ -15,7 +15,7 @@ import httpx
 from .__main__ import add_engine_args
 from .loadgen import add_traffic_args, make_traffic, play
 from .report import load, summarize, table
-from .worker import MODES
+from .scheduler import MODES
 
 
 def free_port():
@@ -34,10 +34,11 @@ def run(mode, traffic, folder, extra):
             if server.poll() is not None:
                 sys.exit("The router did not start.")
             try:
-                httpx.get(url + "/health")
-                break
+                if httpx.get(url + "/health").status_code == 200:
+                    break
             except httpx.TransportError:
-                time.sleep(0.1)
+                pass
+            time.sleep(0.1)
         else:
             sys.exit("The router did not answer within 10 minutes.")
         statuses, lag = asyncio.run(play(url, traffic))
@@ -47,21 +48,22 @@ def run(mode, traffic, folder, extra):
     odd = {k: v for k, v in statuses.items() if k not in (200, 429)}
     if odd:
         print(f"Warning: unexpected replies in {mode} mode: {odd}")
-    if lag > 50:
-        print(f"Warning: in {mode} mode a request went out {lag:.0f} ms late, so waits may be off.")
+    if lag > 100:
+        print(f"DO NOT USE the {mode} numbers: requests went out up to {lag:.0f} ms late. This computer could not "
+              "send them on time, so the router never got the full load. Try a lower --rate.")
     return summarize(load(path))
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    add_traffic_args(p, rate=150, seconds=10, mix="photos")
+    add_traffic_args(p, rate=8, seconds=20, mix="mixed")
     p.add_argument("--out", type=Path, default=Path("runs"), help="folder for the event logs")
     p.add_argument("--modes", nargs="+", choices=MODES, default=MODES)
     add_engine_args(p)
     a = p.parse_args()
     extra = ["--engine", a.engine]
-    for flag, value in (("--device", a.device), ("--chat-model", a.chat_model)):
-        extra += [flag, value] if value else []
+    for flag, value in (("--device", a.device), ("--chat-model", a.chat_model), ("--gpus", a.gpus), ("--blocks", a.blocks)):
+        extra += [flag, str(value)] if value else []
     a.out.mkdir(parents=True, exist_ok=True)
     traffic = make_traffic(a.seed, a.rate, a.seconds, a.mix, a.bursty)
     print(f"{len(traffic)} requests over {a.seconds:g} s, mix {a.mix}, seed {a.seed}\n")

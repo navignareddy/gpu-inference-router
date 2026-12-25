@@ -19,7 +19,8 @@ class EventLog:
         self._file = open(path, "w", buffering=1, encoding="utf-8") if path else None
         self._subscribers = set()
         self._listeners = []
-        self._open = {}  # request id -> its arrive and dispatch lines, for late joiners
+        self._open = {}  # unfinished request -> its lines except tokens, for late joiners
+        self._gpus = {}  # gpu -> its last up or down line
         self.header = self._line(
             {"t": 0, "type": "start", "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **about}
         )
@@ -36,10 +37,16 @@ class EventLog:
         event = {"t": round(self.now(), 2), "type": type, "id": id, **fields}
         line = self._line(event)
         self._write(line)
-        if type in ("arrive", "dispatch"):
-            self._open.setdefault(id, []).append(line)
-        elif type in TERMINAL:
+        if type in TERMINAL:
             self._open.pop(id, None)
+        elif type.startswith("worker_"):
+            self._gpus[fields["gpu"]] = line
+        elif type == "arrive":
+            self._open[id] = [line]
+        elif type in ("preempt", "recover"):
+            del self._open[id][1:]  # back in the queue, so where it ran no longer matters
+        elif type in ("dispatch", "grow"):
+            self._open[id].append(line)
         for fn in self._listeners:
             fn(event)
         for sub in list(self._subscribers):
@@ -50,7 +57,7 @@ class EventLog:
         """A stream of lines that starts with the header and every unfinished request."""
         sub = Subscription(self)
         sub.push(self.header)
-        for lines in self._open.values():
+        for lines in [self._gpus.values(), *self._open.values()]:
             for line in lines:
                 sub.push(line)
         self._subscribers.add(sub)
