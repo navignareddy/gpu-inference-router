@@ -22,7 +22,7 @@ The same 421 requests, chats and photos in bursts over 40 seconds, sent to five 
 - **Deadline scheduling costs 9% of the speed,** and its slowest requests waited longer (p99 12 s against 4.2 s). This was more traffic than two GPUs can handle.
 - **Same answers?** 46 of 50 matched the plain model exactly. In the other four, the model's top two choices were tied or one rounding step apart.
 
-Measured on Kaggle at commit `e9956b3`, in 16-bit precision, with 96 MB of chat memory per GPU.
+Measured on Kaggle at commit `73b58e7`, in 16-bit precision, with 96 MB of chat memory per GPU.
 
 ![Mission control: requests flow from three apps through a queue to two GPUs, with every memory block labeled](docs/mission-control.png)
 
