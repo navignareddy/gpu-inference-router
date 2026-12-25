@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ["3.9", "3.13"]
+        python: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,4 +19,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
+      # The real engine's tests use a tiny untrained model, so nothing else is downloaded.
+      - if: matrix.python == '3.13'
+        run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -r requirements-real.txt
       - run: pytest -q

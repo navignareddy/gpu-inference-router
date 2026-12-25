@@ -25,6 +25,7 @@ def summarize(events):
     return {
         "engine": events[0]["engine"],
         "mode": events[0]["mode"],
+        "ran_on": "{chat_model} and {photo_model} on {device}".format(**events[0]),
         "offered": offered,
         "finished": len(finishes),
         "refused": len(of("reject")),
@@ -56,6 +57,8 @@ def table(summaries):
         lines.append(f"{title:32}" + "".join(f"{c:>12}" for c in cells))
     if any(s["engine"] == "fake" for s in summaries):
         lines.append("\nFake engine: these timings come from assumed costs. They are not GPU results.")
+    else:
+        lines.append("\n" + "\n".join(sorted({s["ran_on"] for s in summaries})))
     return "\n".join(lines)
 
 

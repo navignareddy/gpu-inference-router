@@ -8,10 +8,16 @@ import asyncio
 import random
 import time
 from collections import Counter
+from pathlib import Path
 
 import httpx
 
-PHOTO = b"\xff\xd8\xff\xe0" + bytes(2048)  # the fake engine never decodes it
+PHOTO = Path(__file__).with_name("sample.jpg").read_bytes()
+NOTES = ("Our shop sells shoes, bags and lamps. Orders ship in two days and returns are free for a month. "
+         "Most questions are about sizes, delivery times and how to clean leather. ")
+QUESTIONS = ("Write a friendly reply to a customer who asks about delivery.", "Suggest names for a new backpack.",
+             "Explain how to clean leather shoes.", "Write a product description for a desk lamp.",
+             "What should a customer check before returning an item?")
 APPS = ("shop", "support", "catalog")
 
 
@@ -48,8 +54,10 @@ def mixed(rng):
 
 
 def chat(rng, app, priority, prompt, answer):
+    """Prompt and answer are (fewest, most) tokens. A real model may stop before its limit."""
+    notes = (NOTES * 20)[:4 * rng.randint(*prompt)]  # about four characters per token
     return dict(kind="chat", app=app, priority=priority,
-                prompt="word" * rng.randint(*prompt), max_tokens=rng.randint(*answer))
+                prompt=f"{notes}\n\n{rng.choice(QUESTIONS)}", max_tokens=rng.randint(*answer))
 
 
 async def send(client, spec):
@@ -69,7 +77,7 @@ async def send(client, spec):
 async def play(url, traffic):
     """Send everything on time. Returns the count of each status and the worst send delay in ms."""
     limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
-    async with httpx.AsyncClient(base_url=url, limits=limits, timeout=120) as client:
+    async with httpx.AsyncClient(base_url=url, limits=limits, timeout=900) as client:
         start, tasks, lag = time.monotonic(), [], 0.0
         for t, spec in traffic:
             await asyncio.sleep(max(0, start + t - time.monotonic()))

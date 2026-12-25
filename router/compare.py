@@ -1,4 +1,4 @@
-"""Play the same traffic through both modes and compare: python -m router.compare
+"""Play the same traffic through each mode and compare: python -m router.compare
 
 Starts a fresh router for each mode, then reads the results from its event log.
 """
@@ -12,6 +12,7 @@ from pathlib import Path
 
 import httpx
 
+from .__main__ import add_engine_args
 from .loadgen import add_traffic_args, make_traffic, play
 from .report import load, summarize, table
 from .worker import MODES
@@ -23,13 +24,13 @@ def free_port():
         return s.getsockname()[1]
 
 
-def run(mode, traffic, folder):
+def run(mode, traffic, folder, extra):
     port, path = free_port(), folder / f"compare-{mode}.jsonl"
     url = f"http://127.0.0.1:{port}"
-    server = subprocess.Popen([sys.executable, "-m", "router", "--mode", mode, "--port", str(port), "--log", str(path)],
+    server = subprocess.Popen([sys.executable, "-m", "router", "--mode", mode, "--port", str(port), "--log", str(path), *extra],
                               stdout=subprocess.DEVNULL)
     try:
-        for _ in range(100):
+        for _ in range(6000):
             if server.poll() is not None:
                 sys.exit("The router did not start.")
             try:
@@ -38,7 +39,7 @@ def run(mode, traffic, folder):
             except httpx.TransportError:
                 time.sleep(0.1)
         else:
-            sys.exit("The router did not answer within 10 seconds.")
+            sys.exit("The router did not answer within 10 minutes.")
         statuses, lag = asyncio.run(play(url, traffic))
     finally:
         server.terminate()
@@ -55,11 +56,16 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_traffic_args(p, rate=150, seconds=10, mix="photos")
     p.add_argument("--out", type=Path, default=Path("runs"), help="folder for the event logs")
+    p.add_argument("--modes", nargs="+", choices=MODES, default=MODES)
+    add_engine_args(p)
     a = p.parse_args()
+    extra = ["--engine", a.engine]
+    for flag, value in (("--device", a.device), ("--chat-model", a.chat_model)):
+        extra += [flag, value] if value else []
     a.out.mkdir(parents=True, exist_ok=True)
     traffic = make_traffic(a.seed, a.rate, a.seconds, a.mix, a.bursty)
     print(f"{len(traffic)} requests over {a.seconds:g} s, mix {a.mix}, seed {a.seed}\n")
-    print(table([run(mode, traffic, a.out) for mode in MODES]))
+    print(table([run(mode, traffic, a.out, extra) for mode in a.modes]))
 
 
 if __name__ == "__main__":

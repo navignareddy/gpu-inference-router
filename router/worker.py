@@ -1,26 +1,28 @@
 """The worker decides what the GPU does next.
 
-naive    one request at a time, in arrival order. This is the baseline.
-batched  photos go out in groups of up to 8, after at most 15 ms of waiting for company.
-         Chats run in fixed groups of up to 16: nobody joins until the whole group is done.
-         Photo batches and chat steps take turns, so neither starves the other.
+naive       one request at a time, in arrival order. This is the baseline.
+static      photos go out in groups of up to 8, after at most 15 ms of waiting for company.
+            Chats run in fixed groups of up to 16: nobody joins until the whole group is done.
+continuous  the same photo batches, but chats join and leave the group after every step.
+
+Photo batches and chat steps take turns, so neither starves the other.
 """
 import logging
 
 from .queue import DEADLINES
 
-MODES = ("naive", "batched")
+MODES = ("naive", "static", "continuous")
 
 
 class Worker:
-    def __init__(self, engine, queue, log, mode="batched", gpu=0, photo_batch=8, photo_wait_ms=15, chat_batch=16):
+    def __init__(self, engine, queue, log, mode="continuous", gpu=0, photo_batch=8, photo_wait_ms=15, chat_batch=16):
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         self.engine, self.queue, self.log = engine, queue, log
         self.mode, self.gpu = mode, gpu
         self.photo_batch, self.photo_wait_ms, self.chat_batch = photo_batch, photo_wait_ms, chat_batch
         self.chats = []  # the running chat batch
-        self.slots = 0  # its size when it started
+        self.slots = 0  # rows the engine runs: a static batch keeps paying for finished ones
         self._photos_went_last = False
 
     async def run(self):
@@ -46,8 +48,10 @@ class Worker:
             await self._run_photos(self.queue.take(self.photo_batch, "photo"))
             return
         self._photos_went_last = False
-        if not self.chats:
-            self._start_chats(self.queue.take(self.chat_batch, "chat"))
+        if self.mode == "continuous":
+            self.chats = [r for r in self.chats if r.live]
+        if not self.chats or self.mode == "continuous":
+            self._start_chats(self.queue.take(self.chat_batch - len(self.chats), "chat"))
         if self.chats:
             await self._step_chats()
         else:
@@ -62,13 +66,13 @@ class Worker:
             return 0
         return max(0, oldest.arrived + self.photo_wait_ms - self.log.now())
 
-    def _dispatch(self, batch):
+    def _dispatch(self, batch, size):
         for r in batch:
-            r.state = "running"
-            self.log.emit("dispatch", r.id, gpu=self.gpu, batch=len(batch))
+            r.state, r.batch = "running", size
+            self.log.emit("dispatch", r.id, gpu=self.gpu, batch=size)
 
     async def _run_photos(self, batch):
-        self._dispatch(batch)
+        self._dispatch(batch, len(batch))
         try:
             results = await self.engine.classify([r.payload for r in batch])
         except Exception as e:
@@ -77,11 +81,12 @@ class Worker:
         for r, (label, score) in zip(batch, results):
             if r.live:
                 r.first = self.log.now()
-                self._finish(r, label=label, score=score, batch=len(batch))
+                self._finish(r, label=label, score=score)
 
-    def _start_chats(self, batch):
-        self.chats, self.slots = batch, len(batch)
-        self._dispatch(batch)
+    def _start_chats(self, joining):
+        self.chats = self.chats + joining
+        self.slots = len(self.chats)
+        self._dispatch(joining, self.slots)
 
     async def _step_chats(self):
         self.chats = [r for r in self.chats if r.live]
@@ -102,7 +107,7 @@ class Worker:
             r.out.put_nowait({"index": r.tokens, "token": text})
             r.tokens += 1
             if r.payload.done:
-                self._finish(r, tokens=r.tokens, batch=self.slots)
+                self._finish(r, tokens=r.tokens)
 
     def _finish(self, r, **result):
         r.state = "finished"
@@ -110,7 +115,7 @@ class Worker:
         on_time = wait <= DEADLINES[r.priority]
         end = self.log.emit("finish", r.id, gpu=self.gpu, kind=r.kind, priority=r.priority,
                             tokens=r.tokens, first_ms=wait, on_time=on_time)["t"]
-        r.out.put_nowait({"done": True, **result, "first_ms": wait, "total_ms": round(end - r.arrived, 2),
+        r.out.put_nowait({"done": True, **result, "batch": r.batch, "first_ms": wait, "total_ms": round(end - r.arrived, 2),
                           "on_time": on_time})
 
     def _fail(self, batch, error):
