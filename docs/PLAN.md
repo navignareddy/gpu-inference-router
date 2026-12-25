@@ -3,7 +3,7 @@
 > One front door for several AI models. It decides who runs next, on which GPU, and with how much memory, and it shows every decision live.
 
 **Build window:** weeks 5-8 (assumes 25-30 hours a week)
-**Status:** plan and simulated UI preview only. The router is not built and nothing is measured yet.
+**Status:** week 5 is under way. The gateway, queue, event log, photo batching and naive baseline run on the fake engine. ResNet-50 and the vLLM trial on a T4 are still to do, and nothing is measured on a GPU yet.
 **Cost:** $0. Every platform has a free tier that needs no card, and every tool is open source.
 **UI preview:** [`ui/index.html`](../ui/index.html), running on simulated data.
 
@@ -93,7 +93,7 @@ Each request may set `app` and `priority`. Overload returns status 429 with a `R
 
 One JSON line per event: time, event type, request, app, GPU, batch size, blocks held.
 
-`arrive, dispatch, first_token, token, preempt, recover, finish, reject, cancel, worker_down, worker_up`
+`arrive, dispatch, first_token, token, preempt, recover, finish, reject, cancel, error, worker_down, worker_up`
 
 ## 6. Memory: making the hard part happen
 
