@@ -23,12 +23,14 @@ select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:
 .box header{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 #queue{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:6px;align-content:start;height:236px;overflow:hidden}
 .req{height:34px;border-radius:8px;background:var(--c);color:#0d0f12;font:700 13px/34px var(--mono);text-align:center;overflow:hidden;position:relative}
-.req.photo{border-radius:17px}.req.mine{--c:var(--ink)!important}.req.done{opacity:.35}
+.req.photo{border-radius:17px}.req.mine{--c:var(--ink)!important}.req.done{opacity:.35}.req.late{outline:2px dashed var(--ink);outline-offset:-2px}
 .interactive{--c:var(--interactive)}.standard{--c:var(--standard)}.batch{--c:var(--batch)}
 .slots{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}.slots>i{height:34px;border-radius:8px;background:var(--panel)}
-#chats{grid-template-columns:repeat(8,minmax(0,1fr))}
+#gpus{display:grid;gap:16px;align-content:start}.gpu header{align-items:center;flex-wrap:wrap}.gpu header h2{margin-right:auto}.gpu header button{min-height:36px;padding:4px 14px}.gpu.down .slots,.gpu.down .mem{opacity:.3}
+.mem{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:2px}.mem i{height:var(--h);border-radius:2px;background:var(--panel)}.mem i.on{background:var(--c)}.mem i.mine{--c:var(--ink)}
+.why{list-style:none;margin:0;padding:0;font-size:14px;min-height:42px}#say{background:var(--up);padding-block:12px;min-height:48px;font-weight:500}
 #ctl{align-items:center}#key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px}#key span{display:flex;gap:7px;align-items:center}#key i{width:14px;height:14px;border-radius:4px;background:var(--c)}#key .photo{border-radius:7px;background:var(--soft)}#key .chat{background:var(--soft)}
-#ctl{background:var(--up)}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,56px)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,56px)}
 form{display:grid;gap:12px;align-content:start}#ans{white-space:pre-wrap;min-height:72px;max-width:62ch;overflow-wrap:anywhere}
 @media(max-width:900px){#stage,.two{grid-template-columns:minmax(0,1fr)}#apps{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}#queue{height:114px}.req{font-size:11px}}
 </style></head><body>
@@ -36,12 +38,10 @@ form{display:grid;gap:12px;align-content:start}#ans{white-space:pre-wrap;min-hei
 <main>
 <section id="stage" class="band" aria-label="Requests moving from apps, through the queue, to the GPU">
 <div id="apps"></div>
-<div class="box"><header><h2>Queue</h2><span class="sm soft" id="qn"></span></header><div id="queue"></div><p class="sm soft">First come, first served.</p></div>
-<div class="box"><header><h2 id="gpu">GPU 0</h2><span class="sm soft" id="mode"></span></header>
-<h3>Photo batch</h3><div class="slots" id="photos"></div>
-<h3>Chat batch</h3><div class="slots" id="chats"></div>
-<p class="sm soft">The number on a running chat is how many tokens it has written. The last photo batch stays on screen, faded, until the next one.</p></div>
+<div class="box"><header><h2>Queue</h2><span class="sm soft" id="qn"></span></header><div id="queue"></div><p class="sm soft" id="order"></p><h3>Why that GPU</h3><p class="why soft" id="why"></p></div>
+<div id="gpus"></div>
 </section>
+<p id="say" class="band" role="status">Each running chat shows how many tokens it has written. The small squares are its memory blocks.</p>
 <section id="ctl" class="band row" aria-label="Playback">
 <div id="key"><span class="interactive"><i></i>Interactive, 0.5 s</span><span class="standard"><i></i>Standard, 2 s</span><span class="batch"><i></i>Batch, 15 s</span><span><i class="chat"></i>Chat</span><span><i class="photo"></i>Photo</span></div>
 <div class="row" id="play" hidden><button id="pause">Pause</button><button id="restart">Restart</button><label>Speed<select id="speed"><option value="0.1">Slow motion</option><option value="0.5">Half speed</option><option value="1" selected>Real time</option><option value="4">Four times</option></select></label><span class="sm" id="clock"></span></div>
@@ -67,8 +67,8 @@ const now = () => clock.at + (performance.now() - clock.real) * clock.speed;
 const setClock = (at, speed) => { clock = { at, real: performance.now(), speed }; };
 
 function reset() {
-  state = { reqs: new Map(), photos: [], apps: new Map(), waits: [], tokens: [], photoDone: [], sent: 0, met: 0, refused: 0 };
-  for (const id of ['apps', 'queue', 'photos', 'chats']) $(id).replaceChildren();
+  state = { reqs: new Map(), gpus: [], lost: 0, apps: new Map(), waits: [], tokens: [], photoDone: [], sent: 0, met: 0, refused: 0 };
+  for (const id of ['apps', 'queue', 'gpus']) $(id).replaceChildren();
   dirty = true;
 }
 function appRow(name) {
@@ -88,14 +88,24 @@ function apply(e) {
     state.engine = e.engine;
     $('about').textContent = fake() ? 'Fake engine with assumed step times. These are not GPU results.' : `Real models: ${e.chat_model} and ${e.photo_model}, on ${{ cpu: 'the processor (no GPU)', cuda: 'an NVIDIA GPU', mps: 'the Mac\'s GPU' }[e.device] || e.device}.`;
     if (!$('ans').textContent) $('ans').textContent = fake() ? 'Your reply streams in here. The fake engine scripts the words, so only the timing is real.' : 'Your reply streams in here, written by the real model.';
-    $('gpu').textContent = e.device === 'cpu' ? 'Processor' : 'GPU 0';
-    $('mode').textContent = e.mode === 'naive' ? 'One request at a time' : e.mode === 'static' ? 'Fixed chat groups' : 'Chats join and leave any time';
+    state.deadline = e.mode === 'deadline';
+    $('order').textContent = state.deadline ? 'Nearest deadline first. A dashed box is late.' : 'First come, first served.';
+    for (let i = 0; i < e.gpus; i++) state.gpus.push(gpuCard(i, e.blocks || 0));
+    return;
+  }
+  if (e.type === 'worker_up' || e.type === 'worker_down') {
+    const g = state.gpus[e.gpu]; if (!g) return;
+    const was = g.up; g.up = e.type === 'worker_up';
+    g.card.classList.toggle('down', !g.up); g.kill.disabled = !g.up;
+    if (was && !g.up) say(`GPU ${e.gpu} stopped. Its requests go back to the queue with the words they already have.`, 2);
+    if (was === false && g.up) say(`GPU ${e.gpu} is back.`, 2);
+    if (!g.up) { g.photos.forEach(p => p.where === 'gone' && p.chip.remove()); g.photos = []; }
     return;
   }
   if (e.type === 'arrive') {
     const app = appRow(e.app); app.sent++;
     const chip = el('div', `req ${e.priority} ${e.kind}${mine.has(e.id) ? ' mine' : ''}`, e.id);
-    state.reqs.set(e.id, { ...e, app, chip, where: 'queue', tokens: 0 });
+    state.reqs.set(e.id, { ...e, app, chip, where: 'queue', tokens: 0, blocks: [], due: e.t + e.due_ms, name: mine.has(e.id) ? 'Your request' : `${e.id} from ${e.app}` });
     $('queue').append(chip); fly(chip, app.card.getBoundingClientRect());
     return;
   }
@@ -104,20 +114,50 @@ function apply(e) {
   if (!r) return;
   if (e.type === 'dispatch') {
     const from = r.chip.getBoundingClientRect();
-    r.where = 'gpu';
+    const g = state.gpus[e.gpu];
+    r.where = 'gpu'; r.gpu = g; r.blocks = []; r.chip.classList.remove('late');
     if (r.kind === 'photo') {
-      if (state.photos.every(p => p.where !== 'gpu')) { state.photos.forEach(p => p.chip.remove()); state.photos = []; }
-      state.photos.push(r); $('photos').append(r.chip);
-    } else $('chats').append(r.chip);
+      if (g.photos.every(p => p.where !== 'gpu')) { g.photos.forEach(p => p.where === 'gone' && p.chip.remove()); g.photos = []; }
+      g.photos.push(r); g.photoRow.append(r.chip);
+    } else { g.chatRow.append(r.chip); hold(r, e.blocks || []); }
+    if (r.moved) { say(`${r.name} resumes on GPU ${e.gpu}${r.tokens ? `, keeping its ${r.tokens} tokens` : ""}.`, 1); r.moved = false; }
+    const others = (e.loads || []).map((l, i) => l === null ? `GPU ${i} is down` : `GPU ${i} was ${Math.round(l / 3 * 100)}% busy`);
+    if (others.length > 1) $('why').textContent = `${r.name} went to GPU ${e.gpu}. ${others.join(', ')}.`;
     fly(r.chip, from);
+  } else if (e.type === 'grow') hold(r, e.blocks);
+  else if (e.type === 'preempt' || e.type === 'recover') {
+    const from = r.chip.getBoundingClientRect();
+    release(r); r.gpu.photos = r.gpu.photos.filter(p => p !== r); r.where = 'queue'; r.moved = true; r.due = e.t + r.due_ms;
+    r.chip.textContent = r.id; $('queue').append(r.chip); fly(r.chip, from);
+    if (e.type === 'preempt') say(`${r.name} was paused on GPU ${e.gpu} to free its memory. It keeps its words.`, 1);
   } else if (e.type === 'first_token' || e.type === 'token') {
     r.tokens = e.n + 1; r.chip.textContent = r.tokens; r.chip.title = e.id; state.tokens.push(e.t);
   } else if (e.type === 'finish' || e.type === 'cancel' || e.type === 'error') {
-    r.where = 'gone'; state.reqs.delete(e.id);
-    if (r.kind === 'photo' && state.photos.includes(r)) r.chip.classList.add('done'); else r.chip.remove();
+    r.where = 'gone'; state.reqs.delete(e.id); release(r);
+    if (r.kind === 'photo' && r.gpu?.photos.includes(r)) r.chip.classList.add('done'); else r.chip.remove();
     if (e.type === 'finish') { state.waits.push({ t: e.t, w: e.first_ms }); if (r.kind === 'photo') state.photoDone.push(e.t); }
     settle(r.app, e.type === 'finish' && e.on_time);
   }
+}
+// One card per GPU, with a square for every memory block.
+function gpuCard(i, blocks) {
+  const card = el('div', 'box gpu'), head = el('header'), kill = el('button', '', `Shut down GPU ${i}`), used = el('span', 'sm soft');
+  const photoRow = el('div', 'slots'), chatRow = el('div', 'slots'), mem = el('div', 'mem');
+  kill.onclick = () => { kill.disabled = true; fetch(`/v1/gpus/${i}/kill`, { method: 'POST' }); };
+  kill.hidden = !!replay; kill.disabled = true;
+  head.append(el('h2', '', `GPU ${i}`), used, kill);
+  mem.style.setProperty('--cols', blocks > 256 ? 64 : 32); mem.style.setProperty('--h', blocks > 256 ? '7px' : '14px');
+  const cells = Array.from({ length: blocks }, () => el('i')); mem.append(...cells);
+  card.append(head, el('h3', '', 'Photos'), photoRow, el('h3', '', 'Chats'), chatRow); if (blocks) card.append(el('h3', '', 'Memory blocks'), mem);
+  $('gpus').append(card);
+  return { card, kill, used, photoRow, chatRow, cells, photos: [], up: undefined };
+}
+function hold(r, blocks) { for (const b of blocks) { r.blocks.push(b); const c = r.gpu.cells[b]; if (c) { c.className = `on ${r.priority}${mine.has(r.id) ? ' mine' : ''}`; c.title = r.name; } } }
+function release(r) { for (const b of r.blocks) { const c = r.gpu.cells[b]; if (c) { c.className = ''; c.title = ''; } } r.blocks = []; }
+let saidAt = -1e9, saidRank = 0;
+function say(text, rank) { // important news stays up longer
+  const t = performance.now(); if (t - saidAt < (rank < saidRank ? 4000 : rank > saidRank ? 0 : 1500)) return;
+  saidAt = t; saidRank = rank; $('say').textContent = text;
 }
 function fly(chip, from) {
   if (calm || document.hidden || !from.width) return;
@@ -128,8 +168,8 @@ function fly(chip, from) {
 const kpis = ['Photos per second', 'Tokens per second', 'Wait for first result, p95', 'On time', 'Refused'].map(name => {
   const box = el('div'), dd = el('dd', '', '-'); box.append(el('dt', '', name), dd); $('kpi').append(box); return dd;
 });
-function fill(id, n) { // keep empty slots visible behind the running requests
-  const box = $(id), chips = box.querySelectorAll('.req').length; let blanks = box.querySelectorAll('i');
+function fill(box, n) { // keep empty slots visible behind the running requests
+  const chips = box.querySelectorAll('.req').length; let blanks = box.querySelectorAll('i');
   for (let i = blanks.length; i > Math.max(0, n - chips); i--) blanks[i - 1].remove();
   for (let i = blanks.length; i < n - chips; i++) box.append(el('i'));
   box.querySelectorAll('.req').forEach((c, i) => { c.style.order = i; }); box.querySelectorAll('i').forEach(b => { b.style.order = 99; });
@@ -140,7 +180,7 @@ let drawn = 0;
 function draw(time) {
   requestAnimationFrame(draw);
   if (replay) stepReplay();
-  if (dirty) { dirty = false; fill('photos', PHOTO_SLOTS); fill('chats', CHAT_SLOTS); $('qn').textContent = `${$('queue').children.length} waiting`; }
+  if (dirty) { dirty = false; for (const g of state.gpus) { fill(g.photoRow, PHOTO_SLOTS); fill(g.chatRow, CHAT_SLOTS); } $('qn').textContent = `${$('queue').children.length} waiting`; }
   if (time - drawn < 250) return;
   drawn = time;
   const t = now(), since = t - WINDOW, span = Math.max(1, Math.min(WINDOW, t) / 1000);
@@ -152,6 +192,9 @@ function draw(time) {
   kpis[2].textContent = w.length ? wait(w[Math.ceil(.95 * w.length) - 1]) : '-';
   kpis[3].textContent = pct(state.met, state.sent);
   kpis[4].textContent = state.refused;
+  const waiting = [...state.reqs.values()].filter(r => r.where === 'queue');
+  for (const r of waiting) { r.chip.classList.toggle('late', r.due < t); if (state.deadline) r.chip.style.order = Math.round(r.due + (r.due < t ? 10000 : 0)); }
+  for (const g of state.gpus) { const n = g.cells.filter(c => c.className).length; g.used.textContent = g.up === false ? 'Down' : g.cells.length ? `${Math.round(100 * n / g.cells.length)}% of memory used` : ''; }
   for (const a of state.apps.values()) a.text.textContent = `${a.sent} sent, ${a.closed ? pct(a.met, a.closed) + ' on time' : 'none finished yet'}`;
   if (replay) $('clock').textContent = `${(Math.min(t, replay.end) / 1000).toFixed(1)} of ${(replay.end / 1000).toFixed(1)} s`;
 }
@@ -191,8 +234,8 @@ $('live').onclick = goLive;
 
 // Your own requests
 let abort = null;
-function showResult(r) { $('meta').textContent = `First result after ${wait(r.first_ms)}, done after ${wait(r.total_ms)}, in a batch of ${r.batch}. ${r.on_time ? 'On time.' : 'Late.'}`; }
-function own(id) { mine.add(id); state.reqs.get(id)?.chip.classList.add('mine'); }
+function showResult(r) { $('meta').textContent = `First result after ${wait(r.first_ms)}, done after ${wait(r.total_ms)}, in a batch of ${r.batch}${r.pauses ? `, paused ${r.pauses}x` : ''}. ${r.on_time ? 'On time.' : 'Late.'}`; }
+function own(id) { mine.add(id); const r = state.reqs.get(id); if (r) { r.chip.classList.add('mine'); r.name = 'Your request'; r.blocks.forEach(b => r.gpu.cells[b]?.classList.add('mine')); } }
 async function problem(res) { const b = await res.json().catch(() => ({})); return typeof b.detail === 'string' ? b.detail : `The router answered ${res.status}.`; }
 async function run(work) {
   abort = new AbortController(); $('send').disabled = $('photo').disabled = true; $('stop').disabled = false; $('meta').textContent = ''; $('ans').className = ''; $('ans').textContent = '';
