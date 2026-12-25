@@ -304,3 +304,12 @@ def test_ten_thousand_random_events_lose_nothing(mode):
     for r in requests:
         if r.state == "finished" and r.kind == "chat":
             assert r.tokens == r.payload.max_tokens
+
+
+def test_a_request_that_is_already_late_pauses_nobody():
+    b = Bench(blocks=24)
+    low = b.chat(prompt=250, priority="batch", tokens=100)
+    late = b.chat(prompt=200, priority="interactive")
+    b.time = 501
+    b.s.dispatch()
+    assert low.state == "running" and late.state == "queued"

@@ -108,24 +108,29 @@ class TorchModel:
 
     @torch.inference_mode()
     def step(self, items):
-        """Chats writing one token run together. A chat still reading its prompt runs by itself."""
+        """Two passes at most: one for chats writing a token, one for chats reading their prompts."""
         out = [None] * len(items)
         writing = [i for i, (_, _, tokens) in enumerate(items) if len(tokens) == 1]
-        for group in [writing] * bool(writing) + [[i] for i in range(len(items)) if i not in set(writing)]:
+        reading = [i for i, (_, _, tokens) in enumerate(items) if len(tokens) > 1]
+        for group in filter(None, (writing, reading)):
             for i, token in zip(group, self._forward([items[i] for i in group])):
                 out[i] = token
         return out
 
     def _forward(self, items):
-        tokens = torch.tensor([t for _, _, t in items], device=self.device)
+        lengths = [len(t) for _, _, t in items]
+        width = max(lengths)
+        tokens = torch.tensor([t + [0] * (width - len(t)) for _, _, t in items], device=self.device)
         start = torch.tensor([[s] for _, s, _ in items], device=self.device)
         position = start + torch.arange(tokens.shape[1], device=self.device)
-        self.pool.aim([blocks for blocks, _, _ in items], position)
+        self.pool.aim([blocks for blocks, _, _ in items], position, lengths)
         seen = torch.arange(self.pool.slots.shape[1], device=self.device)  # each token sees itself and what came before
         mask = (seen <= position[:, :, None])[:, None]
+        ends = torch.tensor(lengths, device=self.device) - 1  # each row's last real token
+        keep, which = ends.unique(return_inverse=True)
         logits = self.chat(input_ids=tokens, position_ids=position, attention_mask=mask, use_cache=True,
-                           logits_to_keep=1, **{self._cache_arg: self.pool}).logits
-        return logits[:, -1].argmax(-1).tolist()
+                           logits_to_keep=keep, **{self._cache_arg: self.pool}).logits
+        return logits[torch.arange(len(items), device=self.device), which].argmax(-1).tolist()
 
 
 class PagedCache(DynamicCache):
@@ -134,17 +139,19 @@ class PagedCache(DynamicCache):
     def __init__(self, config, blocks, device, dtype):
         super().__init__()
         size = getattr(config, "head_dim", None) or config.hidden_size // config.num_attention_heads
-        shape = (config.num_hidden_layers, blocks * BLOCK, config.num_key_value_heads, size)
+        self.spare = blocks * BLOCK  # one extra slot that catches writes from padding
+        shape = (config.num_hidden_layers, self.spare + 1, config.num_key_value_heads, size)
         self.pool = [torch.zeros(shape, device=device, dtype=dtype) for _ in range(2)]
         self.slots = self.new = None
 
-    def aim(self, blocks, position):
+    def aim(self, blocks, position, lengths):
         """Choose the chats for the next pass, and where their new tokens go."""
         used = int(position.max()) // BLOCK + 1
         table = torch.tensor([(b + [0] * used)[:used] for b in blocks], device=position.device)  # the mask hides padding
         self.slots = (table[:, :, None] * BLOCK + torch.arange(BLOCK, device=position.device)).flatten(1)
         self.slots = self.slots[:, :int(position.max()) + 1]
-        self.new = self.slots.gather(1, position)
+        padding = torch.arange(position.shape[1], device=position.device) >= torch.tensor(lengths, device=position.device)[:, None]
+        self.new = self.slots.gather(1, position).masked_fill(padding, self.spare)
 
     def update(self, keys, values, layer_idx, *args, **kwargs):
         full = []

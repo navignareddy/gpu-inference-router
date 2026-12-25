@@ -28,6 +28,7 @@ def add_engine_args(p):
     p.add_argument("--gpus", type=int, choices=range(1, 9), metavar="N",
                    help="how many model processes to run (default: 2 fake ones, every NVIDIA GPU, or 1 on a processor)")
     p.add_argument("--blocks", type=int, help="memory blocks per GPU, 16 tokens each (default: 128 fake, 512 real)")
+    p.add_argument("--chat-batch", type=int, default=16, help="most chats running together on one GPU")
 
 
 def make_engine(a):
@@ -68,7 +69,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     url = f"http://127.0.0.1:{a.port}"
     front, models, blocks = make_engine(a)
-    app = create_app(front, models, mode=a.mode, blocks=blocks, log_path=path)
+    app = create_app(front, models, mode=a.mode, blocks=blocks, chat_batch=a.chat_batch, log_path=path)
     server = Server(uvicorn.Config(app, host="127.0.0.1", port=a.port, log_level="warning",
                                    timeout_graceful_shutdown=1))
     server.on_ready = lambda: print(f"Router is up at {url} ({a.mode} mode, {len(models)} x {front.chat_model}). Ctrl+C stops it.\n"

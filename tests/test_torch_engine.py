@@ -64,7 +64,7 @@ def test_blocks_can_be_in_any_order_and_are_safe_to_reuse(front, model):
 def test_the_pool_is_the_size_the_plan_says():
     from router.torch_engine import PagedCache
     qwen = Qwen2Config(hidden_size=896, num_hidden_layers=24, num_attention_heads=14, num_key_value_heads=2)
-    assert PagedCache(qwen, 512, "cpu", torch.float16).bytes == 96 * 2**20
+    assert PagedCache(qwen, 512, "cpu", torch.float16).bytes // 2**20 == 96
 
 
 def test_text_waits_for_whole_characters(front):
