@@ -3,13 +3,14 @@ import argparse
 import subprocess
 import sys
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import uvicorn
 
-from .engine import FakeEngine
+from .engine import FakeFront, FakeModel
 from .gateway import create_app
-from .worker import MODES
+from .scheduler import MODES
 
 
 def positive(text):
@@ -24,22 +25,39 @@ def add_engine_args(p):
                    help="fake needs no download; real runs Qwen2.5-0.5B and ResNet-50")
     p.add_argument("--device", help="cpu, cuda or mps for the real engine (default: cuda if there is one, else cpu)")
     p.add_argument("--chat-model", help="another chat model name or folder for the real engine")
+    p.add_argument("--gpus", type=int, choices=range(1, 9), metavar="N",
+                   help="how many model processes to run (default: 2 fake ones, every NVIDIA GPU, or 1 on a processor)")
+    p.add_argument("--blocks", type=int, help="memory blocks per GPU, 16 tokens each (default: 128 fake, 512 real)")
 
 
 def make_engine(a):
+    """The gateway's half, and a function per GPU that loads the other half in its own process."""
     if a.engine == "fake":
-        return FakeEngine(slowdown=a.slowdown)
+        return FakeFront(), [partial(FakeModel, slowdown=a.slowdown)] * (a.gpus or 2), a.blocks or 128
     try:
-        from .torch_engine import TorchEngine
+        import torch
+
+        from .torch_engine import TorchFront, TorchModel, pick_device
     except ImportError as e:
         sys.exit(f"The real engine needs more packages ({e.name} is missing). Run: pip install -r requirements-real.txt")
     print("Loading the models. The first time also downloads about 1.1 GB.", flush=True)
-    return TorchEngine.load(chat_model=a.chat_model, device=a.device)
+    device, blocks = pick_device(a.device), a.blocks or 512
+    if device == "cuda":
+        found = torch.cuda.device_count()
+        if (a.gpus or 1) > found:
+            sys.exit(f"This computer has {found} NVIDIA GPU(s), not {a.gpus}.")
+        devices = [f"cuda:{i}" for i in range(a.gpus or found)]
+    else:
+        devices = [device] * (a.gpus or 1)
+    threads = max(1, torch.get_num_threads() // len(devices))
+    torch.set_num_threads(1)  # the gateway only prepares photos, and should leave the processor to others
+    models = [partial(TorchModel.load, blocks, a.chat_model, d, threads) for d in devices]
+    return TorchFront.load(a.chat_model, device), models, blocks
 
 
 def main():
     p = argparse.ArgumentParser(prog="python -m router", description="Start the router.")
-    p.add_argument("--mode", choices=MODES, default="continuous")
+    p.add_argument("--mode", choices=MODES, default="deadline")
     add_engine_args(p)
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--slowdown", type=positive, default=1.0, help="multiply the fake engine's step times, e.g. 5 to watch it work")
@@ -49,15 +67,15 @@ def main():
     path = a.log or Path("runs") / f"{datetime.now():%Y%m%d-%H%M%S}-{a.mode}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     url = f"http://127.0.0.1:{a.port}"
-    engine = make_engine(a)
-    app = create_app(engine, mode=a.mode, log_path=path)
+    front, models, blocks = make_engine(a)
+    app = create_app(front, models, mode=a.mode, blocks=blocks, log_path=path)
     server = Server(uvicorn.Config(app, host="127.0.0.1", port=a.port, log_level="warning",
                                    timeout_graceful_shutdown=1))
-    server.on_ready = lambda: print(f"Router is up at {url} ({a.mode} mode, {engine.chat_model} on {engine.device}). Ctrl+C stops it.\n"
+    server.on_ready = lambda: print(f"Router is up at {url} ({a.mode} mode, {len(models)} x {front.chat_model}). Ctrl+C stops it.\n"
                                     f"Event log: {path}", flush=True)
     if a.demo:
-        rate = 0.3 if engine.device in ("cpu", "mps") else 3 / a.slowdown  # a laptop runs the real model slowly
-        server.sidecar = [sys.executable, "-m", "router.loadgen", "--url", url, "--rate", str(rate), "--seconds", "3600"]
+        rate = 0.3 if front.device in ("cpu", "mps") else 8 / a.slowdown  # a laptop runs the real model slowly
+        server.sidecar = [sys.executable, "-m", "router.loadgen", "--url", url, "--rate", str(rate), "--seconds", "3600", "--bursty"]
     server.run()
 
 

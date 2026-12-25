@@ -1,6 +1,8 @@
 """The real engine's code, on a tiny untrained model. Skipped when torch is not installed."""
+import asyncio
 import io
 import random
+from pathlib import Path
 
 import pytest
 
@@ -9,11 +11,11 @@ pytest.importorskip("transformers")
 pytest.importorskip("torchvision")
 
 from PIL import Image
-from torchvision.models import resnet50
+from torchvision.models import ResNet50_Weights, resnet50
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
 from router.check import alone, together
-from router.torch_engine import TorchEngine
+from router.torch_engine import TorchFront, TorchModel
 
 
 class Letters:
@@ -30,51 +32,59 @@ class Letters:
 
 
 @pytest.fixture(scope="module")
-def engine():
+def front():
+    return TorchFront(Letters(), [257])
+
+
+@pytest.fixture(scope="module")
+def model():
+    torch.set_num_threads(1)  # quicker for a model this small
     torch.manual_seed(0)
     config = Qwen2Config(vocab_size=258, hidden_size=32, intermediate_size=64, num_hidden_layers=3,
                          num_attention_heads=4, num_key_value_heads=2, eos_token_id=257, pad_token_id=257)
-    return TorchEngine(Qwen2ForCausalLM(config).double().eval(), Letters(), resnet50(num_classes=1000).eval())
+    return TorchModel(Qwen2ForCausalLM(config).double().eval(), resnet50(num_classes=1000).eval(), blocks=60)
 
 
-def test_answers_match_running_alone_while_chats_join_and_leave(engine):
+def test_answers_match_running_alone_through_joins_and_pauses(front, model):
     rng = random.Random(0)
-    jobs = [("".join(rng.choices("abcdefgh ", k=rng.choice((3, 40, 700)))), rng.randint(1, 30)) for _ in range(40)]
-    assert together(engine, jobs) == [alone(engine, *job) for job in jobs]
+    jobs = [("".join(rng.choices("abcdefgh ", k=rng.choice((3, 40, 700)))), rng.randint(1, 60)) for _ in range(40)]
+    answers, pauses = asyncio.run(together(front, model, jobs, blocks=60, pause=0))
+    assert answers == [alone(front, model, *job) for job in jobs]
+    assert pauses > 0
 
 
-def test_a_static_batch_carries_finished_rows_and_a_new_one_starts_clean(engine):
-    short, long = engine.new_chat("one", 1), engine.new_chat("three", 6)
-    engine._chat_step([short, long], 2)
-    for _ in range(5):
-        engine._chat_step([long], 2)
-        assert len(engine.rows) == 2
-    fresh = engine.new_chat("new", 4)
-    while not fresh.done:
-        engine._chat_step([fresh], 1)
-    assert engine.rows == [fresh]
-    for c, job in ((long, ("three", 6)), (fresh, ("new", 4))):
-        assert c.ids[c.prompt_tokens:] == alone(engine, *job)
+def test_blocks_can_be_in_any_order_and_are_safe_to_reuse(front, model):
+    prompt = front.new_chat("the quick brown fox jumps over it", 1).ids  # 33 tokens
+    model.pool.pool[0].fill_(1e3)  # leftovers from another chat
+    first = model.step([([0, 1, 2], 0, prompt)])
+    model.pool.pool[1].fill_(1e3)
+    assert model.step([([41, 7, 59], 0, prompt[:20])]) and model.step([([41, 7, 59], 20, prompt[20:])]) == first
 
 
-def test_leaving_frees_the_columns_only_that_chat_used(engine):
-    long, short = engine.new_chat("x" * 200, 9), engine.new_chat("hi", 9)
-    engine._chat_step([long, short], 2)
-    assert engine.mask.shape == (2, 200)
-    engine._chat_step([short], 1)
-    assert engine.mask.shape == (1, 3) and engine.mask.all()
+def test_the_pool_is_the_size_the_plan_says():
+    from router.torch_engine import PagedCache
+    qwen = Qwen2Config(hidden_size=896, num_hidden_layers=24, num_attention_heads=14, num_key_value_heads=2)
+    assert PagedCache(qwen, 512, "cpu", torch.float16).bytes == 96 * 2**20
 
 
-def test_text_waits_for_whole_characters(engine):
-    c = engine.new_chat("x", 10)
-    pieces = [engine._accept(c, b) for b in "é!".encode()]
-    assert pieces == ["", "é", "!"]
+def test_text_waits_for_whole_characters(front):
+    c = front.new_chat("x", 10)
+    assert [front.accept(c, b) for b in "é!".encode()] == ["", "é", "!"]
 
 
-def test_photos(engine):
+def test_photos_are_prepared_the_way_the_model_expects(front, model):
+    photo = Path(__file__).parent.parent / "router" / "sample.jpg"
+    ready = ResNet50_Weights.IMAGENET1K_V2.transforms()(Image.open(photo).convert("RGB"))[None]
+    with torch.inference_mode():
+        score, label = model.photo_net(ready).softmax(1).max(1)
+    name = ResNet50_Weights.IMAGENET1K_V2.meta["categories"][label]
+    assert model.classify([front.new_photo(photo.read_bytes())]) == [(name, round(score.item(), 2))]
+
+
+def test_photos(front, model):
     buffer = io.BytesIO()
     Image.new("RGBA", (300, 80), "red").save(buffer, "PNG")
-    results = engine._classify([engine.new_photo(buffer.getvalue())] * 3)
+    results = model.classify([front.new_photo(buffer.getvalue())] * 3)
     assert len(results) == 3 and all(isinstance(label, str) and 0 <= score <= 1 for label, score in results)
     with pytest.raises(ValueError):
-        engine.new_photo(b"not a photo")
+        front.new_photo(b"not a photo")

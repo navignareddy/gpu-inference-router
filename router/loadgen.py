@@ -5,12 +5,12 @@ would hide the queueing. The same seed always gives the same traffic.
 """
 import argparse
 import asyncio
+import json
 import random
 import time
 from collections import Counter
 from pathlib import Path
-
-import httpx
+from urllib.parse import urlsplit
 
 PHOTO = Path(__file__).with_name("sample.jpg").read_bytes()
 NOTES = ("Our shop sells shoes, bags and lamps. Orders ship in two days and returns are free for a month. "
@@ -60,30 +60,44 @@ def chat(rng, app, priority, prompt, answer):
                 prompt=f"{notes}\n\n{rng.choice(QUESTIONS)}", max_tokens=rng.randint(*answer))
 
 
-async def send(client, spec):
+def encode(spec):
+    """The whole HTTP request as bytes, made ahead of time so that sending costs almost nothing."""
+    if spec["kind"] == "photo":
+        path, kind, body = f"/v1/classify?app={spec['app']}&priority={spec['priority']}", "image/jpeg", PHOTO
+    else:
+        path, kind = "/v1/chat", "application/json"
+        body = json.dumps({k: v for k, v in spec.items() if k != "kind"}).encode()
+    head = f"POST {path} HTTP/1.1\r\nHost: router\r\nContent-Type: {kind}\r\n" \
+           f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+    return head.encode() + body
+
+
+async def send(host, port, request):
+    """Send one request and read the whole reply. Plain sockets, because a full HTTP client is too slow here."""
     try:
-        if spec["kind"] == "photo":
-            r = await client.post("/v1/classify", content=PHOTO,
-                                  params={"app": spec["app"], "priority": spec["priority"]})
-            return r.status_code
-        async with client.stream("POST", "/v1/chat", json={k: v for k, v in spec.items() if k != "kind"}) as r:
-            async for _ in r.aiter_bytes():
+        reader, writer = await asyncio.open_connection(host, port)
+        try:
+            writer.write(request)
+            status = await reader.readline()
+            while await reader.read(65536):
                 pass
-            return r.status_code
-    except httpx.HTTPError as e:
+            return int(status.split()[1])
+        finally:
+            writer.close()
+    except (OSError, IndexError, ValueError) as e:
         return type(e).__name__
 
 
 async def play(url, traffic):
     """Send everything on time. Returns the count of each status and the worst send delay in ms."""
-    limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
-    async with httpx.AsyncClient(base_url=url, limits=limits, timeout=900) as client:
-        start, tasks, lag = time.monotonic(), [], 0.0
-        for t, spec in traffic:
-            await asyncio.sleep(max(0, start + t - time.monotonic()))
-            lag = max(lag, time.monotonic() - start - t)
-            tasks.append(asyncio.create_task(send(client, spec)))
-        return Counter(await asyncio.gather(*tasks)), lag * 1000
+    to = urlsplit(url)
+    requests = [(t, encode(spec)) for t, spec in traffic]
+    start, tasks, lag = time.monotonic(), [], 0.0
+    for t, request in requests:
+        await asyncio.sleep(max(0, start + t - time.monotonic()))
+        lag = max(lag, time.monotonic() - start - t)
+        tasks.append(asyncio.create_task(send(to.hostname, to.port, request)))
+    return Counter(await asyncio.gather(*tasks)), lag * 1000
 
 
 def add_traffic_args(p, rate, seconds, mix):

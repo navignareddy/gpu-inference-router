@@ -3,6 +3,7 @@ import asyncio
 import json
 import math
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -13,10 +14,11 @@ from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
-from .engine import FakeEngine
+from .engine import FakeFront, FakeModel
 from .events import EventLog
 from .metrics import Metrics
-from .queue import QueueFull, Request, RequestQueue
+from .process import ProcessEngine
+from .scheduler import Refused, Request, Scheduler, TooLong
 from .worker import Worker
 
 UI = Path(__file__).resolve().parent.parent / "ui"
@@ -33,40 +35,54 @@ class ChatBody(BaseModel):
     stream: bool = True
 
 
-def create_app(engine=None, mode="continuous", log_path=None):
-    engine = engine or FakeEngine()
+def create_app(front=None, models=None, mode="deadline", blocks=128, log_path=None):
+    """`models` holds one function per GPU. Each is called in that GPU's process to load its model."""
+    front = front or FakeFront()
+    models = models or [FakeModel] * 2
 
     @asynccontextmanager
     async def lifespan(app):
-        log = EventLog(log_path, engine=engine.name, chat_model=engine.chat_model, photo_model=engine.photo_model,
-                       device=engine.device, mode=mode, gpus=1)
-        queue = RequestQueue(log)
-        worker = Worker(engine, queue, log, mode=mode)
+        log = EventLog(log_path, engine=front.name, chat_model=front.chat_model, photo_model=front.photo_model,
+                       device=front.device, mode=mode, gpus=len(models), blocks=blocks)
+        scheduler = Scheduler(log, front, gpus=len(models), blocks=blocks, mode=mode)
+        engines = [ProcessEngine(m, f"gpu{i}") for i, m in enumerate(models)]
+        workers = [Worker(e, scheduler, g) for e, g in zip(engines, scheduler.gpus)]
         finishes = deque(maxlen=20)
         log.listen(lambda e: finishes.append(e["t"]) if e["type"] == "finish" else None)
         s = app.state
-        s.log, s.queue, s.worker, s.finishes, s.metrics = log, queue, worker, finishes, Metrics(log, queue)
-        s.task = asyncio.create_task(worker.run())
-        yield
-        s.task.cancel()
-        await asyncio.gather(s.task, return_exceptions=True)
-        log.close()
+        s.log, s.scheduler, s.engines, s.finishes, s.metrics = log, scheduler, engines, finishes, Metrics(log, scheduler)
+        s.tasks = [asyncio.create_task(w.run()) for w in workers]
+        ready = asyncio.gather(*(w.ready.wait() for w in workers))
+        try:
+            await asyncio.wait({ready, *s.tasks}, return_when=asyncio.FIRST_COMPLETED)
+            if not ready.done():
+                raise RuntimeError("A model could not be loaded.")
+            yield
+        finally:
+            for t in (ready, *s.tasks):
+                t.cancel()
+            await asyncio.gather(ready, *s.tasks, return_exceptions=True)
+            for e in engines:
+                e.kill()
+            log.close()
 
     app = FastAPI(title="GPU inference router", lifespan=lifespan)
 
     def submit(r):
         try:
-            app.state.queue.add(r)
-        except QueueFull as e:
+            app.state.scheduler.add(r)
+        except TooLong:
+            raise HTTPException(400, "That is too long for one GPU's memory limit.")
+        except Refused as e:
             why = "This app has too many requests waiting." if str(e) == "app_limit" else "The queue is full."
             raise HTTPException(429, why, headers={"Retry-After": str(retry_after(app.state))})
 
     @app.post("/v1/chat")
     async def chat(body: ChatBody, http: HttpRequest):
-        r = Request("chat", body.app, body.priority, engine.new_chat(body.prompt, body.max_tokens))
+        r = Request("chat", body.app, body.priority, front.new_chat(body.prompt, body.max_tokens))
         submit(r)
         if body.stream:
-            return RequestStream(app.state.queue, r)
+            return RequestStream(app.state.scheduler, r)
         parts = []
 
         async def collect():
@@ -76,8 +92,10 @@ def create_app(engine=None, mode="continuous", log_path=None):
                     return item
                 parts.append(item["token"])
 
-        result = await finish_or_cancel(http, app.state.queue, r, collect())
+        result = await finish_or_cancel(http, app.state.scheduler, r, collect())
         return {"id": r.id, "text": "".join(parts).rstrip(), **result}
+
+    preparing = ThreadPoolExecutor(2, "photo")
 
     @app.post("/v1/classify")
     async def classify(http: HttpRequest, app_name: str = Query("default", alias="app", pattern=APP_NAME),
@@ -90,19 +108,21 @@ def create_app(engine=None, mode="continuous", log_path=None):
                 raise HTTPException(413, "Photos can be up to 8 MB.")
         if not photo:
             raise HTTPException(400, "Send the photo's bytes as the request body.")
+        r = Request("photo", app_name, priority, None)
+        if app.state.scheduler.full_for(app_name):
+            submit(r)  # refuses it, before any work goes into the photo
         try:
-            photo = await asyncio.to_thread(engine.new_photo, bytes(photo))
+            r.payload = await asyncio.get_running_loop().run_in_executor(preparing, front.new_photo, bytes(photo))
         except ValueError as e:
             raise HTTPException(400, str(e))
-        r = Request("photo", app_name, priority, photo)
         submit(r)
-        return {"id": r.id, **await finish_or_cancel(http, app.state.queue, r, r.out.get())}
+        return {"id": r.id, **await finish_or_cancel(http, app.state.scheduler, r, r.out.get())}
 
     @app.get("/v1/models")
-    async def models():
-        return {"engine": engine.name, "models": [
-            {"id": engine.chat_model, "endpoint": "/v1/chat"},
-            {"id": engine.photo_model, "endpoint": "/v1/classify"}]}
+    async def list_models():
+        return {"engine": front.name, "models": [
+            {"id": front.chat_model, "endpoint": "/v1/chat"},
+            {"id": front.photo_model, "endpoint": "/v1/classify"}]}
 
     @app.get("/v1/events")
     async def events():
@@ -120,9 +140,19 @@ def create_app(engine=None, mode="continuous", log_path=None):
 
     @app.get("/health")
     async def health(response: Response):
-        ok = not app.state.task.done()
+        gpus = [g.up for g in app.state.scheduler.gpus]
+        ok = any(gpus)
         response.status_code = 200 if ok else 503
-        return {"ok": ok, "engine": engine.name, "device": engine.device, "mode": mode, "queued": len(app.state.queue)}
+        return {"ok": ok, "engine": front.name, "device": front.device, "mode": mode,
+                "gpus": ["up" if up else "down" for up in gpus], "queued": len(app.state.scheduler.queue)}
+
+    @app.post("/v1/gpus/{gpu}/kill", status_code=202)
+    async def kill(gpu: int):
+        """Kill a GPU's process, to show recovery. It restarts by itself a few seconds later."""
+        if not 0 <= gpu < len(models):
+            raise HTTPException(404, "There is no such GPU.")
+        app.state.engines[gpu].kill()
+        return {"killed": gpu}
 
     @app.get("/metrics")
     async def metrics():
@@ -142,14 +172,14 @@ def retry_after(state):
     if len(done) < 2:
         return 1
     per_second = (len(done) - 1) * 1000 / max(1, state.log.now() - done[0])
-    return min(30, max(1, math.ceil(len(state.queue) / per_second)))
+    return min(30, max(1, math.ceil(len(state.scheduler.queue) / per_second)))
 
 
 class RequestStream(StreamingResponse):
     """Streams one request's tokens, and cancels it if the caller leaves at any point."""
 
-    def __init__(self, queue, r):
-        self._queue, self._request = queue, r
+    def __init__(self, scheduler, r):
+        self._scheduler, self._request = scheduler, r
         super().__init__(self._lines(), media_type="text/event-stream",
                          headers={"Cache-Control": "no-cache", "X-Request-Id": r.id})
 
@@ -164,10 +194,10 @@ class RequestStream(StreamingResponse):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            self._queue.cancel(self._request)
+            self._scheduler.cancel(self._request)
 
 
-async def finish_or_cancel(http, queue, r, result):
+async def finish_or_cancel(http, scheduler, r, result):
     """Wait for the result, or cancel the request if the caller hangs up first."""
     async def hang_up():
         while (await http.receive())["type"] != "http.disconnect":
@@ -182,7 +212,7 @@ async def finish_or_cancel(http, queue, r, result):
     finally:
         done.cancel()
         gone.cancel()
-        queue.cancel(r)
+        scheduler.cancel(r)
     if "error" in item:
         raise HTTPException(500, item["error"])
     item.pop("done")
