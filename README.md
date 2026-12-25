@@ -75,6 +75,8 @@ curl --data-binary @photo.jpg 'http://127.0.0.1:8000/v1/classify?app=shop&priori
 
 ## Shut down a GPU mid-answer
 
+![The live page: a queue, two GPUs with their running chats, and every memory block colored by priority](docs/live.png)
+
 ```bash
 python -m router --demo
 ```
