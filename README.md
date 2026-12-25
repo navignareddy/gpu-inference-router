@@ -8,7 +8,9 @@ One front door for several AI models. It decides which request runs next, on whi
 
 ## Try the preview
 
-It is one HTML file with nothing to install.
+**[Open the live preview](https://navignareddy.github.io/gpu-inference-router/)**
+
+To run it yourself, it is one HTML file with nothing to install.
 
 ```bash
 git clone https://github.com/navignareddy/gpu-inference-router.git
@@ -16,7 +18,9 @@ cd gpu-inference-router
 python3 -m http.server 8000 --directory ui
 ```
 
-Open <http://localhost:8000>, then:
+Then open <http://localhost:8000>.
+
+Things to try:
 
 - Send a question and shut down its GPU while the answer streams. The other GPU finishes it.
 - Turn on "One app floods the router" and switch the queue order. Watch each app's on-time share.
