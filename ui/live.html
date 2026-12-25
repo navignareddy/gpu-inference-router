@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pyre Router live</title>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;800&family=Red+Hat+Text:wght@400;500;700&family=Red+Hat+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--interactive:#f2647f;--standard:#8f7cf0;--batch:#1fa3b8;--bg:#0e1120;--panel:#161a2e;--up:#232945;--line:#3a4268;--ink:#f3f4ff;--soft:#a8afd0;--on:#12152a;--display:"Red Hat Display",system-ui,sans-serif;--mono:"Red Hat Mono",ui-monospace,monospace}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Red Hat Text",system-ui,sans-serif}
+h1,h2,h3,p{margin:0}h1,h2{font-family:var(--display);line-height:1.05;font-weight:800}h1{font-size:clamp(30px,4vw,44px)}h2{font-size:22px}h3{font-size:16px}
+.band{padding:24px max(16px,calc((100vw - 1240px)/2))}.soft{color:var(--soft)}.sm{font-size:14px}
+button,select,textarea,input{font:inherit;color:inherit}
+button,.file{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:10px;background:var(--up);font-weight:700;cursor:pointer}
+button:hover,.file:hover{border-color:var(--soft)}button:disabled{opacity:.5;cursor:default}button.main{background:var(--ink);color:var(--on)}
+.file{display:inline-flex;align-items:center}.file input{position:absolute;opacity:0;width:1px;height:1px}
+:focus-visible,.file:focus-within{outline:3px solid var(--ink);outline-offset:2px}
+select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}textarea{width:100%}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end}.row label:not(.file){display:grid;gap:4px;font-size:14px;color:var(--soft)}
+#top{display:flex;flex-wrap:wrap;gap:16px 36px;justify-content:space-between;align-items:end}#top p{margin-top:10px}
+#kpi{display:flex;flex-wrap:wrap;gap:10px 34px;margin:0}#kpi dt{font-size:14px;color:var(--soft)}#kpi dd{margin:0;font:800 28px/1.1 var(--display);min-width:3.4ch;font-variant-numeric:tabular-nums}
+#stage{background:var(--panel);display:grid;grid-template-columns:150px minmax(220px,.8fr) minmax(0,2fr);gap:20px clamp(20px,3vw,44px)}
+#apps{display:grid;gap:16px;align-content:start}.app{background:var(--up);border-radius:14px;padding:12px 14px}.app b{display:block;font-size:15px;overflow-wrap:anywhere}.app span{font-size:14px;color:var(--soft)}
+.box{background:var(--bg);border-radius:18px;padding:16px;display:grid;gap:10px;align-content:start}
+.box header{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+#queue{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:6px;align-content:start;height:236px;overflow:hidden}
+.req{height:34px;border-radius:8px;background:var(--c);color:#0d0f12;font:700 13px/34px var(--mono);text-align:center;overflow:hidden;position:relative}
+.req.photo{border-radius:17px}.req.mine{--c:var(--ink)!important}.req.done{opacity:.35}
+.interactive{--c:var(--interactive)}.standard{--c:var(--standard)}.batch{--c:var(--batch)}
+.slots{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}.slots>i{height:34px;border-radius:8px;background:var(--panel)}
+#chats{grid-template-columns:repeat(8,minmax(0,1fr))}
+#ctl{align-items:center}#key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px}#key span{display:flex;gap:7px;align-items:center}#key i{width:14px;height:14px;border-radius:4px;background:var(--c)}#key .photo{border-radius:7px;background:var(--soft)}#key .chat{background:var(--soft)}
+#ctl{background:var(--up)}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,56px)}
+form{display:grid;gap:12px;align-content:start}#ans{min-height:72px;max-width:62ch;overflow-wrap:anywhere}
+@media(max-width:900px){#stage,.two{grid-template-columns:minmax(0,1fr)}#apps{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}#queue{height:114px}.req{font-size:11px}}
+</style></head><body>
+<header id="top" class="band"><div><h1>Pyre Router</h1><p class="sm"><b id="status" role="status">Connecting</b> <span class="soft" id="about"></span></p></div><dl id="kpi"></dl></header>
+<main>
+<section id="stage" class="band" aria-label="Requests moving from apps, through the queue, to the GPU">
+<div id="apps"></div>
+<div class="box"><header><h2>Queue</h2><span class="sm soft" id="qn"></span></header><div id="queue"></div><p class="sm soft">First come, first served.</p></div>
+<div class="box"><header><h2>GPU 0</h2><span class="sm soft" id="mode"></span></header>
+<h3>Photo batch</h3><div class="slots" id="photos"></div>
+<h3>Chat batch</h3><div class="slots" id="chats"></div>
+<p class="sm soft">The number on a running chat is how many tokens it has written. The last photo batch stays on screen, faded, until the next one.</p></div>
+</section>
+<section id="ctl" class="band row" aria-label="Playback">
+<div id="key"><span class="interactive"><i></i>Interactive, 0.5 s</span><span class="standard"><i></i>Standard, 2 s</span><span class="batch"><i></i>Batch, 15 s</span><span><i class="chat"></i>Chat</span><span><i class="photo"></i>Photo</span></div>
+<div class="row" id="play" hidden><button id="pause">Pause</button><button id="restart">Restart</button><label>Speed<select id="speed"><option value="0.1">Slow motion</option><option value="0.5">Half speed</option><option value="1" selected>Real time</option><option value="4">Four times</option></select></label><span class="sm" id="clock"></span></div>
+<label class="file">Open a saved log<input type="file" id="file" accept=".jsonl"></label><button id="live" hidden>Back to live</button>
+</section>
+<section class="band two" id="try">
+<form id="ask"><h2>Send your own request</h2><label class="sm soft" for="prompt">Your question</label><textarea id="prompt" rows="2" maxlength="8000" required>What happens when many people ask at once?</textarea>
+<div class="row"><label>Priority<select id="priority"><option value="interactive">Interactive</option><option value="standard">Standard</option><option value="batch">Batch</option></select></label><button class="main" id="send">Send</button><button type="button" id="stop" disabled>Disconnect</button><label class="file">Classify a photo<input type="file" id="photo" accept="image/*"></label></div></form>
+<div class="box"><h3>Reply</h3><p id="ans" class="soft">Your reply streams in here. The fake engine scripts the words, so only the timing is real.</p><p class="sm soft" id="meta"></p></div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const PHOTO_SLOTS = 8, CHAT_SLOTS = 16, WINDOW = 10000;
+const mine = new Set(); // ids this page sent
+let state, clock = { at: 0, real: 0, speed: 1 }, dirty = true;
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls || ''; if (text !== undefined) e.textContent = text; return e; };
+const now = () => clock.at + (performance.now() - clock.real) * clock.speed;
+const setClock = (at, speed) => { clock = { at, real: performance.now(), speed }; };
+
+function reset() {
+  state = { reqs: new Map(), photos: [], apps: new Map(), waits: [], tokens: [], photoDone: [], sent: 0, met: 0, refused: 0 };
+  for (const id of ['apps', 'queue', 'photos', 'chats']) $(id).replaceChildren();
+  dirty = true;
+}
+function appRow(name) {
+  if (!state.apps.has(name)) {
+    const card = el('div', 'app'), text = el('span');
+    card.append(el('b', '', name), text); $('apps').append(card);
+    state.apps.set(name, { card, text, sent: 0, closed: 0, met: 0 });
+  }
+  return state.apps.get(name);
+}
+function settle(app, met) { app.closed++; state.sent++; if (met) { app.met++; state.met++; } }
+
+// Every change on screen comes from one of the router's events.
+function apply(e) {
+  dirty = true;
+  if (e.type === 'start') {
+    $('about').textContent = e.engine === 'fake' ? 'Fake engine with assumed step times. These are not GPU results.' : `Engine: ${e.engine}.`;
+    $('mode').textContent = e.mode === 'naive' ? 'One request at a time' : 'Batched';
+    return;
+  }
+  if (e.type === 'arrive') {
+    const app = appRow(e.app); app.sent++;
+    const chip = el('div', `req ${e.priority} ${e.kind}${mine.has(e.id) ? ' mine' : ''}`, e.id);
+    state.reqs.set(e.id, { ...e, app, chip, where: 'queue', tokens: 0 });
+    $('queue').append(chip); fly(chip, app.card.getBoundingClientRect());
+    return;
+  }
+  if (e.type === 'reject') { const app = appRow(e.app); app.sent++; state.refused++; settle(app, false); return; }
+  const r = state.reqs.get(e.id);
+  if (!r) return;
+  if (e.type === 'dispatch') {
+    const from = r.chip.getBoundingClientRect();
+    r.where = 'gpu';
+    if (r.kind === 'photo') {
+      if (state.photos.every(p => p.where !== 'gpu')) { state.photos.forEach(p => p.chip.remove()); state.photos = []; }
+      state.photos.push(r); $('photos').append(r.chip);
+    } else $('chats').append(r.chip);
+    fly(r.chip, from);
+  } else if (e.type === 'first_token' || e.type === 'token') {
+    r.tokens = e.n + 1; r.chip.textContent = r.tokens; r.chip.title = e.id; state.tokens.push(e.t);
+  } else if (e.type === 'finish' || e.type === 'cancel' || e.type === 'error') {
+    r.where = 'gone'; state.reqs.delete(e.id);
+    if (r.kind === 'photo' && state.photos.includes(r)) r.chip.classList.add('done'); else r.chip.remove();
+    if (e.type === 'finish') { state.waits.push({ t: e.t, w: e.first_ms }); if (r.kind === 'photo') state.photoDone.push(e.t); }
+    settle(r.app, e.type === 'finish' && e.on_time);
+  }
+}
+function fly(chip, from) {
+  if (calm || document.hidden || !from.width) return;
+  const to = chip.getBoundingClientRect();
+  chip.animate([{ transform: `translate(${from.left - to.left}px,${from.top - to.top}px)`, opacity: .4 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'ease-out' });
+}
+
+const kpis = ['Photos per second', 'Tokens per second', 'Wait for first result, p95', 'On time', 'Refused'].map(name => {
+  const box = el('div'), dd = el('dd', '', '-'); box.append(el('dt', '', name), dd); $('kpi').append(box); return dd;
+});
+function fill(id, n) { // keep empty slots visible behind the running requests
+  const box = $(id), chips = box.querySelectorAll('.req').length; let blanks = box.querySelectorAll('i');
+  for (let i = blanks.length; i > Math.max(0, n - chips); i--) blanks[i - 1].remove();
+  for (let i = blanks.length; i < n - chips; i++) box.append(el('i'));
+  box.querySelectorAll('.req').forEach((c, i) => { c.style.order = i; }); box.querySelectorAll('i').forEach(b => { b.style.order = 99; });
+}
+const wait = ms => ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s';
+const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '-';
+let drawn = 0;
+function draw(time) {
+  requestAnimationFrame(draw);
+  if (replay) stepReplay();
+  if (dirty) { dirty = false; fill('photos', PHOTO_SLOTS); fill('chats', CHAT_SLOTS); $('qn').textContent = `${$('queue').children.length} waiting`; }
+  if (time - drawn < 250) return;
+  drawn = time;
+  const t = now(), since = t - WINDOW, span = Math.max(1, Math.min(WINDOW, t) / 1000);
+  for (const k of ['tokens', 'photoDone']) state[k] = state[k].filter(x => x > since);
+  state.waits = state.waits.filter(x => x.t > since);
+  const w = state.waits.map(x => x.w).sort((a, b) => a - b);
+  kpis[0].textContent = Math.round(state.photoDone.length / span);
+  kpis[1].textContent = Math.round(state.tokens.length / span);
+  kpis[2].textContent = w.length ? wait(w[Math.ceil(.95 * w.length) - 1]) : '-';
+  kpis[3].textContent = pct(state.met, state.sent);
+  kpis[4].textContent = state.refused;
+  for (const a of state.apps.values()) a.text.textContent = `${a.sent} sent, ${a.closed ? pct(a.met, a.closed) + ' on time' : 'none finished yet'}`;
+  if (replay) $('clock').textContent = `${(Math.min(t, replay.end) / 1000).toFixed(1)} of ${(replay.end / 1000).toFixed(1)} s`;
+}
+
+// Live
+let source = null;
+function goLive() {
+  replay = null; showControls(); source = new EventSource('/v1/events');
+  source.onopen = () => { reset(); setClock(0, 1); $('status').textContent = 'Live.'; };
+  source.onmessage = m => { const e = JSON.parse(m.data); if (e.t > now()) setClock(e.t, 1); apply(e); };
+  source.onerror = () => { $('status').textContent = 'The router is not answering. Trying again.'; };
+}
+// Replay
+let replay = null;
+function openLog(text, name) {
+  let events;
+  try { events = text.trim().split('\n').map(l => JSON.parse(l)); } catch { events = []; }
+  if (events[0]?.type !== 'start') { $('status').textContent = `${name} is not a router event log.`; return; }
+  source?.close(); source = null;
+  replay = { events, i: 0, end: events.at(-1).t, name }; showControls(); restart();
+}
+function restart() { reset(); replay.i = 0; setClock(0, +$('speed').value); $('pause').textContent = 'Pause'; $('status').textContent = `Replaying ${replay.name}.`; }
+function stepReplay() {
+  const t = now();
+  while (replay.i < replay.events.length && replay.events[replay.i].t <= t) apply(replay.events[replay.i++]);
+  if (replay.i === replay.events.length && clock.speed) { setClock(replay.end, 0); $('pause').textContent = 'Play again'; $('status').textContent = `Finished ${replay.name}.`; }
+}
+function showControls() { $('play').hidden = !replay; $('try').hidden = !!replay; $('live').hidden = !replay || params.has('log'); }
+$('pause').onclick = () => {
+  if (replay.i === replay.events.length) return restart();
+  const stop = clock.speed > 0; setClock(now(), stop ? 0 : +$('speed').value); $('pause').textContent = stop ? 'Resume' : 'Pause';
+};
+$('restart').onclick = restart;
+$('speed').onchange = () => { if (clock.speed) setClock(now(), +$('speed').value); };
+$('file').onchange = async e => { const f = e.target.files[0]; if (f) openLog(await f.text(), f.name); e.target.value = ''; };
+$('live').onclick = goLive;
+
+// Your own requests
+let abort = null;
+function showResult(r) { $('meta').textContent = `First result after ${wait(r.first_ms)}, done after ${wait(r.total_ms)}, in a batch of ${r.batch}. ${r.on_time ? 'On time.' : 'Late.'}`; }
+function own(id) { mine.add(id); state.reqs.get(id)?.chip.classList.add('mine'); }
+async function problem(res) { const b = await res.json().catch(() => ({})); return typeof b.detail === 'string' ? b.detail : `The router answered ${res.status}.`; }
+async function run(work) {
+  abort = new AbortController(); $('send').disabled = $('photo').disabled = true; $('stop').disabled = false; $('meta').textContent = ''; $('ans').className = ''; $('ans').textContent = '';
+  try { await work(abort.signal); } catch (e) { $('meta').textContent = abort.signal.aborted ? 'You disconnected. The router dropped the request.' : e.message; }
+  $('send').disabled = $('photo').disabled = false; $('stop').disabled = true;
+}
+$('ask').onsubmit = e => { e.preventDefault(); run(async signal => {
+  const res = await fetch('/v1/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: $('prompt').value, priority: $('priority').value, app: 'you', max_tokens: 60 }) });
+  if (!res.ok) throw new Error(await problem(res));
+  own(res.headers.get('X-Request-Id'));
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader(); let rest = '';
+  for (;;) {
+    const { value, done } = await reader.read(); if (done) return;
+    const parts = (rest + value).split('\n\n'); rest = parts.pop();
+    for (const p of parts) { const m = JSON.parse(p.slice(6)); if (m.error) throw new Error(m.error); if (m.done) showResult(m); else $('ans').append(m.token); }
+  }
+}); };
+$('photo').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) run(async signal => {
+  const res = await fetch(`/v1/classify?app=you&priority=${$('priority').value}`, { method: 'POST', signal, body: f });
+  if (!res.ok) throw new Error(await problem(res));
+  const r = await res.json(); $('ans').textContent = `${r.label} (made up by the fake engine)`; showResult(r);
+}); };
+$('stop').onclick = () => abort.abort();
+
+reset();
+// ?log=replays/name.jsonl plays a saved log from this site, with no router needed.
+if (params.has('log')) {
+  const url = new URL(params.get('log'), location.href), name = url.pathname.split('/').pop();
+  showControls();
+  if (url.origin !== location.origin) $('status').textContent = 'Only logs from this site can be opened by link.';
+  else fetch(url).then(r => r.ok ? r.text() : Promise.reject()).then(t => openLog(t, name)).catch(() => { $('status').textContent = `Could not load ${name}.`; });
+} else goLive();
+requestAnimationFrame(draw);
+</script></body></html>
