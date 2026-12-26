@@ -3,7 +3,7 @@
 > One front door for several AI models. It decides who runs next, on which GPU, and with how much memory, and it shows every decision live.
 
 **Build window:** weeks 5-8 (assumes 25-30 hours a week)
-**Status:** built and measured. The results are in section 11 and the [write-up](WRITEUP.md). Two recorded GPU runs can be [replayed in the browser](https://navignareddy.github.io/gpu-inference-router/ui/live.html?log=replays/gpu-crash.jsonl). The demo video is still to do.
+**Status:** built and measured. The results are in section 11 and the [write-up](WRITEUP.md). Two recorded GPU runs can be [replayed in the browser](https://navignareddy.github.io/gpu-inference-router/ui/live.html?log=replays/gpu-crash.jsonl). There is also a [two-minute demo video](https://navignareddy.github.io/gpu-inference-router/docs/demo.mp4).
 **Cost:** $0. Every platform has a free tier that needs no card, and every tool is open source.
 **UI preview:** [`ui/index.html`](../ui/index.html), running on simulated data.
 

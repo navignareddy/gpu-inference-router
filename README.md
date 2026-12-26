@@ -4,6 +4,10 @@ One front door for several AI models. It decides which request runs next, on whi
 
 > **Status: working and measured on two free T4 GPUs.** It serves two real open-source models, Qwen2.5-0.5B for chat and ResNet-50 for photos. Batching, paged memory, deadline scheduling and crash recovery all work.
 
+[![Watch the two-minute demo: a GPU is killed and its chats finish on the other one](docs/demo.jpg)](https://navignareddy.github.io/gpu-inference-router/docs/demo.mp4)
+
+**[Watch the two-minute demo](https://navignareddy.github.io/gpu-inference-router/docs/demo.mp4)**. It has captions and no sound.
+
 ## GPU results
 
 ![Bar charts of the table below: speed and on-time share rise with each version](docs/ladder.svg)
@@ -185,10 +189,6 @@ Things to try:
 - **Memory is really paged.** Each GPU has one fixed pool of blocks per model layer, and a chat's memory can sit in any of them. The pool is kept small on purpose (96 MB with the real models), to stand in for larger models and longer chats.
 - **Late requests step back** instead of blocking ones that can still be on time.
 - **Not covered:** if the gateway itself crashes, running requests are lost.
-
-## What comes next
-
-A demo video. The [script](docs/PLAN.md#15-two-minute-demo-script) is ready.
 
 ## Contents
 
