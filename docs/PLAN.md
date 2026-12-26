@@ -3,7 +3,7 @@
 > One front door for several AI models. It decides who runs next, on which GPU, and with how much memory, and it shows every decision live.
 
 **Build window:** weeks 5-8 (assumes 25-30 hours a week)
-**Status:** weeks 5 to 7 are built, and the first GPU benchmarks are in the README. The final benchmark round, the vLLM comparison, the public replay and the write-up are still to do.
+**Status:** built and measured. The results are in section 11 and the [write-up](WRITEUP.md). Two recorded GPU runs can be [replayed in the browser](https://navignareddy.github.io/gpu-inference-router/ui/live.html?log=replays/gpu-crash.jsonl). The demo video is still to do.
 **Cost:** $0. Every platform has a free tier that needs no card, and every tool is open source.
 **UI preview:** [`ui/index.html`](../ui/index.html), running on simulated data.
 
@@ -185,21 +185,21 @@ Limits checked on 25 December 2026. They change, so check again in week 5.
 
 ## 11. Benchmarks and targets
 
-**Targets are goals, not results.** Fill in the last column only from recorded runs.
+**Targets are goals.** Results are medians of three recorded runs on two Kaggle T4s, at commit `f184469` unless a row says otherwise.
 
 | Measure | Target | Result |
 |---|---|---|
-| Tokens per second vs one at a time | At least 4x | _measure_ |
-| Continuous vs static batching, mixed answer lengths | At least 1.5x | _measure_ |
-| Paged vs reserved cache, same 96 MB | At least 1.3x more chats at once | _measure_ |
-| Share of vLLM's throughput on the same T4 | At least 30% | _measure_ |
-| Time to first token, interactive, p50 and p99 | p99 under 500 ms at 70% of peak load | _measure_ |
-| Time between tokens, p50 and p99 | p99 under 150 ms | _measure_ |
-| Requests on time | At least 95% at 70% of peak load | _measure_ |
-| Scaling from 1 to 2 GPUs | At least 1.7x | _measure_ |
-| Fairness: on-time drop for the quiet apps during a flood | Under 10 points | _measure_ |
-| Recovery after a killed worker | Work restarts within 2 s, no request lost | _measure_ |
-| Peak GPU memory | Within the set limit | _measure_ |
+| Tokens per second vs one at a time | At least 4x | 16x (1,046 against 65) |
+| Continuous vs static batching, mixed answer lengths | At least 1.5x | 1.8x (892 against 502) |
+| Paged vs reserved cache, same 96 MB | At least 1.3x more chats at once | 2.2x (49 against 22) |
+| Share of vLLM's throughput on the same T4 | At least 30% | 30% (706 against 2,329) |
+| Time to first token, interactive, p50 and p99 | p99 under 500 ms at 70% of peak load | p50 86 ms, p99 154 ms at 907 tokens per second. That is about 70% of the most measured in this mode (1,272) |
+| Time between tokens, p50 and p99 | p99 under 150 ms | p50 35 ms, p99 77 ms at the same load |
+| Requests on time | At least 95% at 70% of peak load | 100% at the same load |
+| Scaling from 1 to 2 GPUs | At least 1.7x | 1.8x in an earlier run that kept both GPUs full (commit `73b58e7`, 16 chats at most). In the final run two GPUs kept up with all the traffic, so its 1.5x is not a limit |
+| Fairness: on-time drop for the quiet apps during a flood | Under 10 points | Half a point, from 100% to 99.5%. Without deadline scheduling it fell to 49% |
+| Recovery after a killed worker | Work restarts within 2 s, no request lost | 0.13 s (0.15 s at worst in three runs), no request lost |
+| Peak GPU memory | Within the set limit | Chat memory is one fixed 96 MB pool. Total GPU memory was not recorded |
 
 ### The feature ladder
 
@@ -207,19 +207,19 @@ Run the same saved traffic through five versions and change one thing at a time.
 
 | Version | Tokens per second | On time |
 |---|---|---|
-| One at a time | _measure_ | _measure_ |
-| + batching | _measure_ | _measure_ |
-| + continuous batching | _measure_ | _measure_ |
-| + paged cache | _measure_ | _measure_ |
-| + deadline scheduling | _measure_ | _measure_ |
+| One at a time | 65 | 1% |
+| + batching | 502 | 19% |
+| + continuous batching | 892 | 40% |
+| + paged cache | 1,047 | 100% |
+| + deadline scheduling | 1,046 | 100% |
 
-Expect the last step to improve the on-time share and leave speed about the same. That is what it is for.
+The last step was expected to improve the on-time share. It did not here, because paged memory already kept up with this traffic. It does during a flood.
 
 ### Traffic
 
 1. **Steady:** random arrivals at a fixed average rate.
 2. **Bursty:** three times the average for 2 seconds in every 8.
-3. **Real:** a slice of BurstGPT, sped up or slowed down to fit two T4s.
+3. **Real:** a slice of BurstGPT, sped up or slowed down to fit two T4s. Not run yet.
 4. **Flood:** one app sends far more than its share and marks it all interactive.
 
 Send requests on schedule even when the server is behind. Waiting for replies first would hide the queueing you want to measure.
@@ -268,11 +268,16 @@ Do not tunnel a public service out of a free notebook. Colab's free tier restric
 
 ## 15. Two-minute demo script
 
-1. **0:00** Start the race. One server crawls while the other finishes.
-2. **0:25** Open the live flow. Explain one request from arrival to answer.
-3. **0:50** Turn on the flood. Switch between the two queue orders and compare the Shop app's on-time share.
-4. **1:15** Ask a question, then kill its GPU while it streams. The answer finishes anyway.
-5. **1:40** End on the ladder chart with real numbers, and one thing vLLM still does better.
+Everything runs in a browser, so no GPU is needed while recording. Open these in tabs first: the [crash replay](https://navignareddy.github.io/gpu-inference-router/ui/live.html?log=replays/gpu-crash.jsonl), the [flood replay](https://navignareddy.github.io/gpu-inference-router/ui/live.html?log=replays/gpu-flood.jsonl) and the README on GitHub.
+
+| Time | Show | Say |
+|---|---|---|
+| 0:00 | The README's ladder chart | "Two GPUs, one shopping app. Handling one request at a time, users wait a minute. With this router, a tenth of a second." |
+| 0:20 | The crash replay, pressing Restart | "This is a recording of a real run on two free GPUs. Pink is urgent, violet is standard, teal can wait. Each small square is a block of GPU memory." |
+| 0:40 | GPU 0 goes down, 13 seconds into the replay | "I killed this GPU. Its answers move to the other one and carry on from the same word. Nothing was lost." |
+| 1:00 | The flood replay, at the app cards | "Now one app floods the router. The other apps stay on time, because each app gets a fair share." |
+| 1:30 | The ladder chart again | "Paged memory was the biggest step: twice as many chats in the same memory." |
+| 1:45 | The vLLM line in the README | "vLLM is still three times faster on one GPU. It uses GPU code written for paged memory." |
 
 ## 16. Interview questions to prepare
 
@@ -289,6 +294,6 @@ Do not tunnel a public service out of a free notebook. Colab's free tier restric
 
 **Skills:** Python, PyTorch, CUDA concepts, LLM serving, asyncio, scheduling, fault tolerance, Prometheus, performance benchmarking, React.
 
-> Built a two-GPU inference router with continuous batching, paged KV-cache management and deadline scheduling, reaching [measured]x the throughput of one-at-a-time serving with [measured]% of requests on time, and recovering from a GPU worker crash with no lost requests.
+> Built a two-GPU inference router with continuous batching, paged KV-cache management and deadline scheduling, reaching 16x the throughput of one-at-a-time serving, keeping other apps' requests 99.5% on time while one app floods the router, and recovering from a GPU worker crash with no lost requests.
 
-Use the crash claim only once the week 7 test passes. Do not carry over the earlier A100, under 10 ms or TensorRT figures unless you reproduce them in this build. Never quote numbers from the simulated preview as results.
+Do not carry over the earlier A100, under 10 ms or TensorRT figures unless you reproduce them in this build. Never quote numbers from the simulated preview as results.

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 392" width="960" height="392" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<title id="t">What each idea adds</title><desc id="d">One at a time: 65 tokens per second, 1% on time; + batching: 502 tokens per second, 19% on time; + continuous batching: 892 tokens per second, 40% on time; + paged memory: 1047 tokens per second, 100% on time; + deadline scheduling: 1046 tokens per second, 100% on time</desc>
+<rect width="960" height="392" rx="14" fill="#0e1120"/>
+<text x="32" y="44" font-size="20" font-weight="600" fill="#f3f4ff">What each idea adds</text>
+<text x="32" y="68" font-size="14" fill="#a8afd0">The same 613 requests in 40 seconds, on two T4 GPUs. Medians of three runs.</text>
+<text x="232" y="112" font-size="14" font-weight="600" fill="#f3f4ff">Tokens per second</text>
+<path d="M232 132h14.0q4 0 4 4v14q0 4 -4 4h-14.0z" fill="#f2647f"/>
+<text x="258.0" y="148" font-size="14" fill="#f3f4ff">65</text>
+<path d="M232 178h135.0q4 0 4 4v14q0 4 -4 4h-135.0z" fill="#f2647f"/>
+<text x="379.0" y="194" font-size="14" fill="#f3f4ff">502</text>
+<path d="M232 224h243.1q4 0 4 4v14q0 4 -4 4h-243.1z" fill="#f2647f"/>
+<text x="487.1" y="240" font-size="14" fill="#f3f4ff">892</text>
+<path d="M232 270h286.0q4 0 4 4v14q0 4 -4 4h-286.0z" fill="#f2647f"/>
+<text x="530.0" y="286" font-size="14" fill="#f3f4ff">1,047</text>
+<path d="M232 316h285.7q4 0 4 4v14q0 4 -4 4h-285.7z" fill="#f2647f"/>
+<text x="529.7" y="332" font-size="14" fill="#f3f4ff">1,046</text>
+<path d="M231.5 124v222" stroke="#3a4268"/>
+<text x="622" y="112" font-size="14" font-weight="600" fill="#f3f4ff">Requests on time</text>
+<path d="M622 132h0.0q3 0 3 3v16q0 3 -3 3h0.0z" fill="#f2647f"/>
+<text x="633.0" y="148" font-size="14" fill="#f3f4ff">1%</text>
+<path d="M622 178h41.6q4 0 4 4v14q0 4 -4 4h-41.6z" fill="#f2647f"/>
+<text x="675.6" y="194" font-size="14" fill="#f3f4ff">19%</text>
+<path d="M622 224h92.0q4 0 4 4v14q0 4 -4 4h-92.0z" fill="#f2647f"/>
+<text x="726.0" y="240" font-size="14" fill="#f3f4ff">40%</text>
+<path d="M622 270h236.0q4 0 4 4v14q0 4 -4 4h-236.0z" fill="#f2647f"/>
+<text x="870.0" y="286" font-size="14" fill="#f3f4ff">100%</text>
+<path d="M622 316h236.0q4 0 4 4v14q0 4 -4 4h-236.0z" fill="#f2647f"/>
+<text x="870.0" y="332" font-size="14" fill="#f3f4ff">100%</text>
+<path d="M621.5 124v222" stroke="#3a4268"/>
+<text x="216" y="148" font-size="14" text-anchor="end" fill="#f3f4ff">One at a time</text>
+<text x="216" y="194" font-size="14" text-anchor="end" fill="#f3f4ff">+ batching</text>
+<text x="216" y="240" font-size="14" text-anchor="end" fill="#f3f4ff">+ continuous batching</text>
+<text x="216" y="286" font-size="14" text-anchor="end" fill="#f3f4ff">+ paged memory</text>
+<text x="216" y="332" font-size="14" text-anchor="end" fill="#f3f4ff">+ deadline scheduling</text>
+<text x="32" y="372" font-size="12" fill="#a8afd0">Refused requests count as not on time. The last two versions finished everything, so their speed is what was sent, not their limit.</text></svg>

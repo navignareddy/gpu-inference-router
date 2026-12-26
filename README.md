@@ -2,27 +2,30 @@
 
 One front door for several AI models. It decides which request runs next, on which GPU, and with how much memory, and it shows every decision live.
 
-> **Status: working and measured on two free T4 GPUs.** It serves two real open-source models, Qwen2.5-0.5B for chat and ResNet-50 for photos. Batching, paged memory, deadline scheduling and crash recovery all work. A final round of benchmarks is under way.
+> **Status: working and measured on two free T4 GPUs.** It serves two real open-source models, Qwen2.5-0.5B for chat and ResNet-50 for photos. Batching, paged memory, deadline scheduling and crash recovery all work.
 
-## GPU results so far
+## GPU results
 
-The same 421 requests, chats and photos in bursts over 40 seconds, sent to five versions of the server on two T4 GPUs. Medians of three runs:
+![Bar charts of the table below: speed and on-time share rise with each version](docs/ladder.svg)
 
-| | Tokens per second | Wait for the first result, p50 | On time |
-|---|---|---|---|
-| One at a time | 62 | 62.9 s | 1% |
-| + batching | 365 | 11.2 s | 25% |
-| + continuous batching | 702 | 1.2 s | 61% |
-| + paged memory | 696 | 1.2 s | 59% |
-| + deadline scheduling | 636 | 0.26 s | 75% |
+The same 613 requests, chats and photos in bursts over 40 seconds, sent to five versions of the server on two T4 GPUs. Medians of three runs:
 
-- **Two GPUs against one:** 1.8 times the tokens per second.
-- **Photos on one GPU:** 104 a second one at a time. Batched, it kept up with all 205 a second it was sent.
-- **Paged memory shows no gain here,** because at most 16 chats ran at once and they never filled the memory. The next round allows 64.
-- **Deadline scheduling costs 9% of the speed,** and its slowest requests waited longer (p99 12 s against 4.2 s). This was more traffic than two GPUs can handle.
-- **Same answers?** 46 of 50 matched the plain model exactly. In the other four, the model's top two choices were tied or one rounding step apart.
+| | Tokens per second | Wait for the first result, p50 | Most chats at once on one GPU | On time |
+|---|---|---|---|---|
+| One at a time | 65 | 61.3 s | 1 | 1% |
+| + batching | 502 | 5.5 s | 21 | 19% |
+| + continuous batching | 892 | 3.3 s | 22 | 40% |
+| + paged memory | 1,047 | 0.10 s | 49 | 100% |
+| + deadline scheduling | 1,046 | 0.10 s | 49 | 100% |
 
-Measured on Kaggle at commit `73b58e7`, in 16-bit precision, with 96 MB of chat memory per GPU.
+- **Paged memory** fits 2.2 times as many chats in the same 96 MB. That is what lets the router keep up with this traffic.
+- **Deadline scheduling adds nothing here,** because nothing was late. It pays off when one app floods the router: the other apps' requests are 99.5% on time, against 49% without it. It costs 6% of the speed, and the slowest 1% of requests wait 10.7 s instead of 4.8 s.
+- **A killed GPU loses no requests.** Its work resumed on the other GPU in 0.13 s, and all 222 requests finished, in all three runs. [Watch it](https://navignareddy.github.io/gpu-inference-router/ui/live.html?log=replays/gpu-crash.jsonl).
+- **Photos on one GPU:** 100 a second one at a time, 406 batched.
+- **Against vLLM:** this engine reaches 30% of its speed on one GPU, 706 tokens per second against 2,329, with the same model, precision, memory limit and work.
+- **Same answers?** 46 of 50 matched the plain model exactly, below the goal of 95%. In the other four, the model's top two choices were tied or one rounding step apart.
+
+Measured on Kaggle at commit `f184469`, in 16-bit precision, with 96 MB of chat memory per GPU and at most 64 chats at once. [The write-up](docs/WRITEUP.md) has the other loads and what the numbers don't show.
 
 ![Mission control: requests flow from three apps through a queue to two GPUs, with every memory block labeled](docs/mission-control.png)
 
@@ -69,7 +72,7 @@ You need a free [Kaggle](https://www.kaggle.com) account with a verified phone n
 
 1. [Open the notebook in Kaggle](https://www.kaggle.com/kernels/welcome?src=https://github.com/navignareddy/gpu-inference-router/blob/main/notebooks/kaggle_gpu.ipynb).
 2. In the settings on the right, set **Accelerator** to **GPU T4 x2** and turn **Internet** on.
-3. Choose **Save Version**, then **Save & Run All**. It runs in the background for about an hour and a half, so you can close the page.
+3. Choose **Save Version**, then **Save & Run All**. It runs in the background for about an hour, so you can close the page.
 4. When it finishes, download `results.zip` from that version's Output.
 5. Stop any open session so it doesn't use up your weekly GPU hours.
 
@@ -137,7 +140,14 @@ The step times are assumptions, so this shows that each idea does its job. It do
 
 ## Replay a run
 
-Every run saves its events in `runs/`. Use "Open a saved log" on the page to play one back, or [replay this saved run](https://navignareddy.github.io/gpu-inference-router/ui/live.html?log=replays/fake-mixed.jsonl) in your browser. Logs hold timings and app names, never prompts, answers or photos.
+Watch two of the GPU runs above in your browser, with nothing to install:
+
+- **[A GPU is killed](https://navignareddy.github.io/gpu-inference-router/ui/live.html?log=replays/gpu-crash.jsonl)** 13 seconds in, and its chats finish on the other one.
+- **[One app floods the router](https://navignareddy.github.io/gpu-inference-router/ui/live.html?log=replays/gpu-flood.jsonl)** while the other apps stay on time.
+
+These are the recorded logs, with only the wait for the models to load cut out.
+
+Your own runs are saved in `runs/`. Use "Open a saved log" on the page to play one back. Logs hold timings and app names, never prompts, answers or photos.
 
 ## Run the tests
 
@@ -178,7 +188,7 @@ Things to try:
 
 ## What comes next
 
-A final benchmark round at several loads, with a flooding app, a killed GPU and a comparison with vLLM. Then a recorded GPU run to replay in the browser.
+A demo video. The [script](docs/PLAN.md#15-two-minute-demo-script) is ready.
 
 ## Contents
 
@@ -188,5 +198,6 @@ A final benchmark round at several loads, with a flooding app, a killed GPU and 
 | [`notebooks/`](notebooks) | The Kaggle GPU run |
 | [`tests/`](tests) | Tests for the scheduling rules and the HTTP API |
 | [`ui/live.html`](ui/live.html) | The live page, fed by the router's events or a saved log |
+| [`docs/WRITEUP.md`](docs/WRITEUP.md) | How it works, what was measured and what was learned |
 | [`docs/PLAN.md`](docs/PLAN.md) | Architecture, scheduling rules, benchmarks and weekly build plan |
 | [`ui/index.html`](ui/index.html) | The interactive preview |
